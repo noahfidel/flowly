@@ -2,12 +2,12 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { Animated, PanResponder, Pressable, View, type GestureResponderEvent } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/react-native";
 import { taskTypeLabels, type Review, type Task } from "../shared/model";
-import { AiMark, Badge, Dot, IconButton, Label, font, radius, relativeTime, space, tint, touch, useTheme, noFocusRing } from "./ui";
+import { AiMark, Dot, IconButton, Label, font, radius, relativeTime, space, tint, touch, useTheme, noFocusRing } from "./ui";
 import { stateColors } from "./state-colors";
-import { PriorityIcon, TypeIcon, WorkspaceIcon, priorityAccent, priorityLabels, workspaceLabel, workspaceLabels } from "./status";
+import { TypeIcon, WorkspaceIcon, priorityAccent, workspaceLabel, workspaceLabels } from "./status";
 import { dragThreshold, type Point } from "./geometry";
 import type { SessionAttentionSummary } from "../shared/session-attention";
-import { PulseDot, motionDuration, useMotionValue, useReducedMotion } from "./motion";
+import { motionDuration, useMotionValue, useReducedMotion } from "./motion";
 import { RunningDots } from "./running-motion";
 import { useCardOutput, type CardOutput, type OutputSession } from "./card-output";
 import { eventPoint, menuHandlers, useMenuOpener, type MenuEntry } from "./context-menu";
@@ -15,8 +15,8 @@ import { shallowEqual } from "./stable";
 import { isMouseDoubleClick } from "./double-click";
 import { t, tn } from "../shared/i18n";
 import type { WorkpadSignal } from "../shared/workpad";
-import { activityLines, defaultCardDisplay, type CardDisplay, type CardWorkspace } from "../shared/card-display";
-import { showsSubagents, taskCardLabel, workpadText } from "./card-label";
+import { activityLines, cardFooter, defaultCardDisplay, type CardDisplay, type CardFooter, type CardFooterItem, type CardWorkspace } from "../shared/card-display";
+import { taskCardLabel, workpadText } from "./card-label";
 import { BrandIcon } from "./brand-icons";
 import { reviewing, visibleReview } from "../shared/auto-review";
 import { Collapse } from "./disclosure";
@@ -124,6 +124,7 @@ export function TaskCard({
   attentionSnoozed = false,
   projectLabel = "",
   display = defaultCardDisplay,
+  details = false,
   flash = false,
   dragging,
   disabled,
@@ -174,6 +175,8 @@ export function TaskCard({
   projectLabel?: string;
   /** Which fields show (CARD-DISPLAY-SPEC); the accessibility label always lists everything. */
   display?: CardDisplay;
+  /** Always show the hover row (the Settings → Cards preview, CARD-DISPLAY-SPEC §3). */
+  details?: boolean;
   /** Briefly emphasize a card whose status just changed (often an automatic move). */
   flash?: boolean;
   dragging?: boolean;
@@ -264,11 +267,35 @@ export function TaskCard({
   // A session or one of its subagents is working: the card edge carries a slow marquee (MOTION-SPEC, running state;
   // SUBAGENTS-SPEC §10).
   const live = running > 0 || subagents > 0 || !!(signals?.running || signals?.starting);
+  const review = visibleReview(task);
+  const footer = cardFooter({
+    questions,
+    available,
+    wrapped,
+    summaryState,
+    summary,
+    running,
+    subagents,
+    sessions,
+    waiting,
+    archived: !!task.archivedAt,
+    legacy,
+    review: review ?? null,
+    sessionsShown: display.sessions,
+  });
+  // The hover row (CARD-DISPLAY-SPEC §2.2): desktop only, while the card is pointed at, focused or selected.
+  const factProps: CardFactsProps = { task, workspace, umbrella, workpad, ideas, sessions: footer.sessions, lastKnown: footer.lastKnown, attentionSnoozed, display };
+  const factsOpen = (details || (!touch && (hovered || focused || selected))) && cardHasFacts(factProps);
+  const facts = <CardFacts {...factProps} />;
+  const showProgress = lines.progress && !!progress;
+  const showOutput = lines.output && !!output;
+  // The row takes the last activity line's place, so the card keeps its height.
+  const swap = factsOpen && (showProgress || showOutput);
   return (
     <Animated.View
       {...(drag && !disabled ? pan.panHandlers : {})}
-      onPointerEnter={drag ? () => setHovered(true) : undefined}
-      onPointerLeave={drag ? () => setHovered(false) : undefined}
+      onPointerEnter={drag || !touch ? () => setHovered(true) : undefined}
+      onPointerLeave={drag || !touch ? () => setHovered(false) : undefined}
       onPointerDown={(e) => {
         const pointerType = e.nativeEvent.pointerType;
         lastPointer.current = typeof pointerType === "string" && pointerType ? pointerType : null;
@@ -360,29 +387,29 @@ export function TaskCard({
           outlineStyle: "none",
         }) as never}
       >
-        <CardMeta task={task} project={projectLabel} externalKey={externalKey} externalFamily={externalFamily} umbrella={umbrella} workspace={workspace} display={display} />
-        <Label medium size={font.base} lines={3} selectable={false}>
-          {task.title}
-        </Label>
-        {lines.progress && !!progress && <ProgressLine state={progress.state} time={relativeTime(progress.at)} />}
-        {lines.output && output && <OutputLine output={output} time={outputTime} />}
-        <CardSignals
-          task={task}
-          legacy={legacy}
-          available={available}
-          wrapped={wrapped}
-          summary={signals}
-          summaryState={summaryState}
-          running={running}
-          subagents={subagents}
-          sessions={sessions}
-          questions={questions}
-          ideas={ideas}
-          workpad={workpad}
-          waiting={waiting}
-          attentionSnoozed={attentionSnoozed}
-          display={display}
-        />
+        <View>
+          {!!projectLabel && (
+            // All projects board only (ALL-PROJECTS-SPEC §3): the card's project, so cards can be told apart.
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 3, minWidth: 0, marginBottom: 2 }}>
+              <Icon name="Folder" size={12} color={colors.foregroundMuted} />
+              <View style={{ flexShrink: 1, minWidth: 0 }}>
+                <Label size={font.xs} muted lines={1} selectable={false}>{projectLabel}</Label>
+              </View>
+            </View>
+          )}
+          <Label medium size={font.base} lines={3} selectable={false}>
+            {task.title}
+          </Label>
+          {/* No activity line to stand in for: the hover row opens under the title. */}
+          {!showProgress && !showOutput && (
+            <Collapse open={factsOpen} id={`${task.id}:facts`} style={{ paddingTop: space[2] }}>
+              {facts}
+            </Collapse>
+          )}
+        </View>
+        {showProgress && (swap && !showOutput ? facts : <ProgressLine state={progress!.state} time={relativeTime(progress!.at)} />)}
+        {showOutput && (swap ? facts : <OutputLine output={output!} time={outputTime} />)}
+        <CardFooterRow footer={footer} review={review} externalKey={display.external ? externalKey : ""} externalFamily={externalFamily} />
       </Pressable>
       <ReviewStrip taskId={task.id} review={task.review} running={reviewing(task)} />
       {accent && (
@@ -488,22 +515,6 @@ function OutputLine({ output, time }: { output: CardOutput; time: string }) {
   );
 }
 
-function Signal({ color, icon, text, pulse = false }: { color?: string; icon?: string; text: string; pulse?: boolean }) {
-  const { colors } = useTheme();
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-      {icon ? (
-        <Icon name={icon} size={13} color={color || colors.foregroundMuted} />
-      ) : (
-        <PulseDot color={color || colors.foregroundMuted} size={7} active={pulse} />
-      )}
-      <Label size={font.sm} muted={!color} selectable={false}>
-        {text}
-      </Label>
-    </View>
-  );
-}
-
 /**
  * While an automatic review runs, a strip opens under the card with the dot sweep (GUARDRAILS-SPEC §7.1.1): one line,
  * "Reviewing · 3/7 passed · running npm test". `Collapse` expands it when the review starts; when it ends the last
@@ -589,179 +600,162 @@ function StripPart({ text, color }: { text: string; color?: string }) {
   );
 }
 
-function CardSignals({
-  task,
-  legacy,
-  available,
-  wrapped,
-  summary,
-  summaryState,
-  running,
-  subagents,
-  sessions,
-  questions,
-  ideas,
-  workpad,
-  waiting,
-  attentionSnoozed,
-  display,
-}: {
-  task: Task;
-  legacy: boolean;
-  available: boolean;
-  wrapped: boolean;
-  summary?: SessionAttentionSummary;
-  summaryState: "ready" | "loading" | "stale" | "unavailable";
-  running: number;
-  subagents: number;
-  sessions: number;
-  questions: number;
-  ideas: number;
-  workpad: WorkpadSignal | null;
-  waiting: number;
-  attentionSnoozed: boolean;
-  display: CardDisplay;
-}) {
+/** One footer item: an icon or a dot, then short text; coloured only when it asks the user to act (CARD-DISPLAY-SPEC §2.3). */
+function Signal({ color, icon, dot = false, text }: { color?: string; icon?: string; dot?: boolean; text: string }) {
   const { colors } = useTheme();
-  // Asks for the user first, then what is happening (CARD-DISPLAY-SPEC §2).
-  const items: ReactNode[] = [];
-  if (questions || (available && summary?.questions))
-    items.push(<Signal key="question" icon="MessageCircleQuestion" color={colors.statusWarning} text={t("Needs you")} />);
-  if (waiting) items.push(<Signal key="waiting" icon="Hourglass" text={t("Waiting on {waiting}", { waiting })} />);
-  if (!available && wrapped)
-    items.push(<Signal key="wrapped" icon="CircleCheck" text={t("Wrapped up")} />);
-  else if (!available)
-    items.push(<Signal key="ws" icon="TriangleAlert" color={colors.statusWarning} text={t("Workspace unavailable")} />);
-  else if (summaryState === "loading") {
-    if (display.sessions) items.push(<Signal key="load" icon="Loader" text={t("Loading…")} />);
-  } else if (summaryState === "unavailable") {
-    if (display.sessions) items.push(<Signal key="na" icon="CircleHelp" text={t("Session state unavailable")} />);
-  } else if (summary) {
-    // Approvals and errors ask for the user, so they show whatever the session switch says.
-    if (summary.permissions)
-      items.push(<Signal key="perm" color={stateColors(colors).needsYou} text={tn(summary.permissions, "{n} approval", "{n} approvals")} />);
-    if (summary.errors)
-      items.push(<Signal key="err" color={stateColors(colors).error} text={tn(summary.errors, "{n} error", "{n} errors")} />);
-    if (display.sessions) {
-      if (summary.running || summary.starting)
-        items.push(
-          <Signal
-            key="run"
-            pulse
-            color={stateColors(colors).running}
-            text={summary.starting && !summary.running ? t("{n} starting", { n: summary.starting }) : t("{n} running", { n: summary.running + summary.starting })}
-          />,
-        );
-      // Only subagents work: the card still runs (SUBAGENTS-SPEC §10; the Subagents chip shows which).
-      else if (showsSubagents({ subagents, available, summaryState, summary, running, sessions }))
-        items.push(<Signal key="run" pulse color={stateColors(colors).running} text={tn(subagents, "{n} subagent working", "{n} subagents working")} />);
-      // A session with an open question is already shown as "Needs you".
-      const unread = Math.max(0, summary.unread - questions - summary.questions);
-      if (unread)
-        items.push(<Signal key="unread" color={stateColors(colors).unread} text={t("{n} unread", { n: unread })} />);
-      if (!items.length && summary.total)
-        items.push(<Signal key="total" icon="MessageSquare" text={`${summary.total}`} />);
-      if (summaryState === "stale")
-        items.push(<Signal key="stale" icon="Clock" text={t("Last known")} />);
-    }
-  } else if (sessions && display.sessions)
-    items.push(
-      <Signal
-        key="fallback"
-        icon="MessageSquare"
-        text={running ? t("{running}/{sessions} running", { running, sessions }) : showsSubagents({ subagents, available, summaryState, running, sessions }) ? tn(subagents, "{n} subagent working", "{n} subagents working") : `${sessions}`}
-      />,
-    );
-  const review = visibleReview(task);
-  // A running review has its own strip under the card.
-  if (review && review.state !== "running")
-    items.push(
-      <Signal
-        key="review"
-        icon={reviewIcon(review)}
-        color={review.state === "failed" || review.state === "rework" ? colors.statusDanger : review.state === "passed" ? colors.statusSuccess : review.state === "unavailable" || review.state === "cancelled" ? colors.statusWarning : undefined}
-        text={reviewLabel(review)}
-      />,
-    );
-  if (attentionSnoozed) items.push(<Signal key="snoozed" icon="BellOff" text={t("Snoozed")} />);
-  if (workpad && display.workpad && workpadText(workpad)) items.push(<Signal key="workpad" icon="ListChecks" text={workpadText(workpad)} />);
-  if (ideas && display.ideas) items.push(<Signal key="ideas" icon="Lightbulb" color={colors.statusWarning} text={`${ideas}`} />);
-  if (task.archivedAt) items.push(<Badge key="archived">{t("Archived")}</Badge>);
-  if (legacy) items.push(<Badge key="legacy">{t("Legacy")}</Badge>);
-  if (!items.length) return null;
-  return <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[3], rowGap: space[1] }}>{items}</View>;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
+      {icon ? <Icon name={icon} size={13} color={color || colors.foregroundMuted} /> : dot ? <Dot color={color || colors.foregroundMuted} size={7} /> : null}
+      <Label size={font.sm} muted={!color} color={color} lines={1} selectable={false}>
+        {text}
+      </Label>
+    </View>
+  );
 }
 
+function footerText(item: CardFooterItem, review: Review | null): string {
+  switch (item.kind) {
+    case "needs-you":
+      return t("Needs you");
+    case "errors":
+      return tn(item.count, "{n} error", "{n} errors");
+    case "wrapped":
+      return t("Wrapped up");
+    case "workspace-unavailable":
+      return t("Workspace unavailable");
+    case "waiting":
+      return t("Waiting on {waiting}", { waiting: item.count });
+    case "archived":
+      return t("Archived");
+    case "legacy":
+      return t("Legacy");
+    case "review":
+      return review ? reviewLabel(review) : "";
+    case "running":
+      return item.of ? t("{running}/{sessions} running", { running: item.count, sessions: item.of }) : t("{n} running", { n: item.count });
+    case "starting":
+      return t("{n} starting", { n: item.count });
+    case "subagents":
+      return tn(item.count, "{n} subagent working", "{n} subagents working");
+    case "unread":
+      return t("{n} unread", { n: item.count });
+    case "loading":
+      return t("Loading…");
+    case "state-unavailable":
+      return t("Session state unavailable");
+  }
+}
+
+const footerIcons: Partial<Record<CardFooterItem["kind"], string>> = {
+  "needs-you": "MessageCircleQuestion",
+  wrapped: "CircleCheck",
+  "workspace-unavailable": "TriangleAlert",
+  waiting: "Hourglass",
+  loading: "Loader",
+  "state-unavailable": "CircleHelp",
+};
+
+/** Session states shown with a still dot; the running edge is the card's motion (MOTION-SPEC, running state). */
+const dotKinds = new Set<CardFooterItem["kind"]>(["errors", "running", "starting", "subagents", "unread"]);
+
 /**
- * What the card is: workspace, priority, type, ticket and tags as one quiet row above the
- * title (CARD-DISPLAY-SPEC §2). Plain text with icons; only Urgent/High keep colour.
+ * One row (CARD-DISPLAY-SPEC §2.1): what asks the user to act, then at most one thing that is happening, and the
+ * ticket key at the end.
  */
-function CardMeta({ task, project, externalKey, externalFamily, umbrella, workspace, display }: { task: Task; project: string; externalKey: string; externalFamily?: ConnectorFamily; umbrella: string; workspace: CardWorkspace | null; display: CardDisplay }) {
+function CardFooterRow({ footer, review, externalKey, externalFamily }: { footer: CardFooter; review: Review | null; externalKey: string; externalFamily?: ConnectorFamily }) {
   const { colors } = useTheme();
-  const priority = display.priority && task.priority !== "normal";
-  const accent = priorityAccent(colors, task.priority);
-  const type = display.type && !!task.type;
-  const ticket = display.external && !!externalKey;
-  const place = display.workspace ? workspace : null;
-  const umbrellaText = display.umbrella && umbrella ? umbrellaChipText(umbrella, task.umbrella?.role) : "";
-  const tags = display.tags ? task.tags || [] : [];
-  if (!project && !priority && !type && !ticket && !place && !umbrellaText && !tags.length) return null;
+  const items = footer.activity ? [...footer.attention, footer.activity] : footer.attention;
+  if (!items.length && !externalKey) return null;
+  const tone = (item: CardFooterItem) => (item.tone === "needsYou" ? stateColors(colors).needsYou : item.tone === "danger" ? stateColors(colors).error : undefined);
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[2]+2, rowGap: 2, minWidth: 0 }}>
-      {!!project && (
-        // All projects board only (ALL-PROJECTS-SPEC §3): the card's project, truncated so it never crowds the row.
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 1, minWidth: 0, maxWidth: 140 }}>
-          <Icon name="Folder" size={12} color={colors.foregroundMuted} />
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], minWidth: 0 }}>
+      <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[3], rowGap: space[1], minWidth: 0 }}>
+        {items.map((item) => (
+          <Signal
+            key={item.kind}
+            color={tone(item)}
+            icon={item.kind === "review" && review ? reviewIcon(review) : footerIcons[item.kind]}
+            dot={dotKinds.has(item.kind)}
+            text={footerText(item, review)}
+          />
+        ))}
+      </View>
+      {!!externalKey && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 1, minWidth: 0, maxWidth: "50%" }}>
+          {externalFamily ? <BrandIcon family={externalFamily} size={12} /> : <Icon name="Ticket" size={12} color={colors.foregroundMuted} />}
           <View style={{ flexShrink: 1, minWidth: 0 }}>
-            <Label size={font.xs} muted lines={1} selectable={false}>{project}</Label>
+            <Label size={font.xs} muted lines={1} selectable={false}>{externalKey}</Label>
           </View>
         </View>
       )}
-      {place && <Meta label={workspaceLabel(place)} icon={<WorkspaceIcon workspace={place} size={12} />} text={workspaceLabels[place]} />}
-      {priority && (
-        <Meta label={t("{priority} priority", { priority: priorityLabels[task.priority] })} icon={<PriorityIcon priority={task.priority} size={12} />} text={priorityLabels[task.priority]} color={accent} />
-      )}
-      {type && <Meta label={t("Type: {type}", { type: taskTypeLabels[task.type!] })} icon={<TypeIcon type={task.type!} size={12} />} text={taskTypeLabels[task.type!]} />}
-      {!!umbrellaText && <UmbrellaMeta label={t("Umbrella: {title}", { title: umbrella })} text={umbrellaText} />}
-      {ticket && <Meta label={externalKey} icon={externalFamily ? <BrandIcon family={externalFamily} size={12} /> : <Icon name="Ticket" size={12} color={colors.foregroundMuted} />} text={externalKey} />}
-      {!!tags.length && (
-        // Custom tags (CARD-TAGS-SPEC §6.2): the first two, then a count.
-        <View
-          accessibilityLabel={t("Tags: {tags}", { tags: tags.map((x) => x.tag).join(", ") })}
-          style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], flexShrink: 1, minWidth: 0 }}
-        >
-          {tags.slice(0, 2).map((x) => (
-            <View key={x.tag} style={{ flexShrink: 1, minWidth: 0 }}>
-              <Label size={font.xs} muted lines={1} selectable={false}>{`#${x.tag}`}</Label>
-            </View>
-          ))}
-          {tags.length > 2 && <Label size={font.xs} muted selectable={false}>{`+${tags.length - 2}`}</Label>}
-        </View>
-      )}
     </View>
   );
 }
 
-/** The umbrella chip: quiet text after the type, cut so it never takes the row (UMBRELLA-SPEC §7). */
-function UmbrellaMeta({ label, text }: { label: string; text: string }) {
+type CardFactsProps = {
+  task: Task;
+  workspace: CardWorkspace | null;
+  umbrella: string;
+  workpad: WorkpadSignal | null;
+  ideas: number;
+  sessions: number;
+  lastKnown: boolean;
+  attentionSnoozed: boolean;
+  display: CardDisplay;
+};
+
+function factsOf({ task, workspace, umbrella, workpad, ideas, sessions, lastKnown, attentionSnoozed, display }: CardFactsProps) {
+  return {
+    place: display.workspace ? workspace : null,
+    type: display.type ? task.type : undefined,
+    umbrellaText: display.umbrella && umbrella ? umbrellaChipText(umbrella, task.umbrella?.role) : "",
+    tags: display.tags ? task.tags || [] : [],
+    checks: display.workpad && workpad ? workpadText(workpad) : "",
+    ideas: display.ideas ? ideas : 0,
+    sessions,
+    lastKnown,
+    snoozed: attentionSnoozed,
+  };
+}
+
+function cardHasFacts(props: CardFactsProps) {
+  const f = factsOf(props);
+  return !!(f.place || f.type || f.umbrellaText || f.tags.length || f.checks || f.ideas || f.sessions || f.lastKnown || f.snoozed);
+}
+
+/**
+ * The hover row (CARD-DISPLAY-SPEC §2.2): what the card is, one muted line cut at the card's edge. The card's
+ * accessible name already lists these facts.
+ */
+function CardFacts(props: CardFactsProps) {
   const { colors } = useTheme();
+  const f = factsOf(props);
+  const muted = colors.foregroundMuted;
   return (
-    <View accessibilityLabel={label} style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 1, minWidth: 0 }}>
-      <Icon name="Umbrella" size={12} color={colors.foregroundMuted} />
-      <View style={{ flexShrink: 1, minWidth: 0 }}>
-        <Label size={font.xs} muted lines={1} selectable={false}>{text}</Label>
-      </View>
+    <View style={{ flexDirection: "row", alignItems: "center", columnGap: space[3], minWidth: 0, overflow: "hidden" }}>
+      {f.place && <Fact icon={<WorkspaceIcon workspace={f.place} size={12} />} text={workspaceLabels[f.place]} />}
+      {!!f.type && <Fact icon={<TypeIcon type={f.type} size={12} />} text={taskTypeLabels[f.type]} />}
+      {!!f.umbrellaText && <Fact shrink icon={<Icon name="Umbrella" size={12} color={muted} />} text={f.umbrellaText} />}
+      {!!f.tags.length && (
+        // Custom tags (CARD-TAGS-SPEC §6.2): the first two, then a count.
+        <Fact shrink text={[...f.tags.slice(0, 2).map((x) => `#${x.tag}`), ...(f.tags.length > 2 ? [`+${f.tags.length - 2}`] : [])].join(" ")} />
+      )}
+      {!!f.checks && <Fact icon={<Icon name="ListChecks" size={12} color={muted} />} text={f.checks} />}
+      {!!f.ideas && <Fact icon={<Icon name="Lightbulb" size={12} color={muted} />} text={`${f.ideas}`} />}
+      {!!f.sessions && <Fact icon={<Icon name="MessageSquare" size={12} color={muted} />} text={`${f.sessions}`} />}
+      {f.snoozed && <Fact icon={<Icon name="BellOff" size={12} color={muted} />} text={t("Snoozed")} />}
+      {f.lastKnown && <Fact icon={<Icon name="Clock" size={12} color={muted} />} text={t("Last known")} />}
     </View>
   );
 }
 
-function Meta({ label, icon, text, color }: { label: string; icon: ReactNode; text: string; color?: string | null }) {
+function Fact({ icon, text, shrink = false }: { icon?: ReactNode; text: string; shrink?: boolean }) {
   return (
-    <View accessibilityLabel={label} style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: shrink ? 1 : 0, minWidth: 0 }}>
       {icon}
-      <Label size={font.xs} medium={!!color} muted={!color} color={color || undefined} lines={1} selectable={false}>
-        {text}
-      </Label>
+      <View style={{ flexShrink: 1, minWidth: 0 }}>
+        <Label size={font.sm} muted lines={1} selectable={false}>{text}</Label>
+      </View>
     </View>
   );
 }

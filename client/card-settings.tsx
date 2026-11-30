@@ -33,11 +33,11 @@ const activityText: Record<CardActivity, { label: string; detail: string }> = {
 
 const fieldText: Record<CardField, { title: string; detail: string }> = {
   workspace: { title: msg("Workspace"), detail: msg("Whether the card works in its own worktree or locally.") },
-  priority: { title: msg("Priority"), detail: msg("Urgent, High and Low, and the coloured edge of Urgent and High cards.") },
+  priority: { title: msg("Priority"), detail: msg("The coloured edge of Urgent and High cards.") },
   type: { title: msg("Type"), detail: msg("Feature, Bug fix, Research and the other card types.") },
   external: { title: msg("Ticket or issue"), detail: msg("The key of the ticket, issue or pull request the card works from.") },
   tags: { title: msg("Tags"), detail: msg("The first two tags, then how many more.") },
-  sessions: { title: msg("Session activity"), detail: msg("Running and unread sessions. Approvals and errors always show.") },
+  sessions: { title: msg("Session activity"), detail: msg("Running, unread and how many sessions. Needs you and errors always show.") },
   workpad: { title: msg("Workpad checks"), detail: msg("How many of the agent's checks passed.") },
   ideas: { title: msg("Ideas"), detail: msg("How many ideas agents proposed on the card.") },
   umbrella: { title: msg("Umbrella"), detail: msg("The card's umbrella and its role in it.") },
@@ -82,7 +82,7 @@ export function CardsPage() {
       <SettingsGroup>
         <SettingSwitch title={t("Running sweep")} value={view.values?.runningSweep ?? true} disabled={busy} onChange={(runningSweep) => void view.update({ runningSweep })} />
       </SettingsGroup>
-      <SettingsGroup title={t("Details")}>
+      <SettingsGroup title={t("Details")} description={t("Except the ticket and the priority edge, these show while you point at a card on a computer, and always in the card sidebar.")}>
         {cardFields.map((field) => (
           <SettingSwitch
             key={field}
@@ -260,6 +260,7 @@ function CardPreview({ display }: { display: ReturnType<typeof cardDisplay> }) {
           umbrella={t("Checkout rework")}
           workpad={{ kind: "acceptance", done: 2, total: 3 }}
           display={display}
+          details
           onOpen={noop}
           onActions={noop}
         />
