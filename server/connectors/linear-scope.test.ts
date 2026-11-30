@@ -160,4 +160,34 @@ describe("Linear board scope (LINEAR-BOARD-SPEC §3.1)", () => {
     const gh = await other.save({ provider: "github", secret: "ghp_x" });
     await expect(other.linearBoard({ connectionId: gh.id })).rejects.toMatchObject({ code: "EXTERNAL_INVALID" });
   });
+
+  test("the dispatcher's list: filter parts per input, words as variables, query-only, truncated by hasNextPage (DISPATCHER-SPEC §5.12)", async () => {
+    const x = await connected([[{ identifier: "ENG-1" }, { identifier: "ENG-1" }, { identifier: "ENG-2" }], [{ identifier: "ENG-3" }]]);
+    const scopes = () => x.requests.filter((r) => r.query.startsWith("query Scope"));
+    const finished = { state: { type: { nin: ["completed", "canceled", "duplicate"] } } };
+
+    const mine = await x.service.linearIssues({ assignee: "me", limit: 25 });
+    expect(scopes().at(-1)!.variables).toEqual({ filter: { and: [{ assignee: { isMe: { eq: true } } }, finished] }, first: 25, after: null });
+    expect(mine.issues.map((i) => i.key)).toEqual(["ENG-1", "ENG-2"]);
+    expect(mine.truncated).toBe(true);
+    expect(mine.connection).toMatchObject({ id: x.connection.id });
+
+    await x.service.linearIssues({ assignee: "any", team: "eng", state: "In Review", query: "Fix login", includeFinished: true, limit: 5 });
+    const sent = scopes().at(-1)!;
+    expect(sent.variables).toEqual({
+      filter: { and: [{ team: { key: { eq: "ENG" } } }, { state: { name: { eqIgnoreCase: "In Review" } } }, { title: { containsIgnoreCase: "Fix" } }, { title: { containsIgnoreCase: "login" } }] },
+      first: 5,
+      after: null,
+    });
+    expect(sent.query).not.toMatch(/Fix|login|ENG|In Review/);
+
+    const explicit = await x.service.linearIssues({ connectionId: x.connection.id, assignee: "any", team: "ENG", limit: 1 });
+    expect(explicit.connection.id).toBe(x.connection.id);
+    expect(x.requests.every((r) => /^query \w+/.test(r.query) && !/\b(mutation|subscription)\b/.test(r.query))).toBe(true);
+  });
+
+  test("the dispatcher's list without a Linear connection says so", async () => {
+    const empty = await env.service(linear([]).fetchImpl);
+    await expect(empty.linearIssues({ assignee: "me", limit: 5 })).rejects.toMatchObject({ code: "EXTERNAL_NOT_FOUND" });
+  });
 });

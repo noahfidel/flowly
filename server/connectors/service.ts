@@ -25,7 +25,7 @@ import { ExternalError, storedConnection, type Fetch, type StoredConnection } fr
 import { adapterFor } from "./index";
 import type { Fetched, ItemRef, SearchScope } from "./types";
 import { logFailure } from "../error-report";
-import { listScope, listTeams, readProject } from "./linear";
+import { listIssues, listScope, listTeams, readProject } from "./linear";
 import { linearWorkspaceOf } from "../../shared/umbrella";
 import { githubPullReviews } from "./github";
 
@@ -563,6 +563,26 @@ export class ConnectorService {
       }
     }
     throw notFound ?? refused!;
+  }
+
+  /**
+   * The dispatcher's filtered Linear list (DISPATCHER-SPEC §5.12), read-only. Without `connectionId` the first Linear
+   * connection whose token has not failed reads it.
+   */
+  async linearIssues(input: { connectionId?: string; assignee: "me" | "any"; team?: string; state?: string; query?: string; includeFinished?: boolean; limit: number }) {
+    let connection: StoredConnection;
+    if (input.connectionId) connection = await this.linear(input.connectionId);
+    else {
+      const all = (await this.connections.all()).filter((c) => familyOf(c.provider) === "linear");
+      const usable = all.find((c) => !c.authFailed);
+      if (!usable)
+        throw all.length ? new ExternalError("EXTERNAL_AUTH", "Linear refused the token. Update the connection in Flowly settings.") : new ExternalError("EXTERNAL_NOT_FOUND", "No Linear connection is set up in Flowly.");
+      connection = usable;
+    }
+    const page = await this.call(connection.id, (c) =>
+      listIssues(c, this.fetchImpl, { assignee: input.assignee, teamKey: input.team, stateName: input.state, words: input.query, includeFinished: !!input.includeFinished, first: input.limit }),
+    );
+    return { connection: { id: connection.id, name: connection.name }, ...page };
   }
 
   /** The teams a Linear connection's key can see. */

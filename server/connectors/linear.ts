@@ -242,6 +242,36 @@ export async function listScope(
   return { issues, states: await scopeStates(connection, fetchImpl, scope, issues), truncated: true };
 }
 
+/**
+ * The dispatcher's filtered issue list (DISPATCHER-SPEC §5.12): one page, every filter value a variable. It goes through
+ * `graphql()`, so the read-only guard applies like to the board's reads.
+ */
+export async function listIssues(
+  connection: StoredConnection,
+  fetchImpl: Fetch,
+  input: { assignee: "me" | "any"; teamKey?: string; stateName?: string; words?: string; includeFinished: boolean; first: number },
+): Promise<{ issues: LinearIssueRow[]; truncated: boolean }> {
+  const parts: Record<string, unknown>[] = [];
+  if (input.assignee === "me") parts.push({ assignee: { isMe: { eq: true } } });
+  if (input.teamKey) parts.push({ team: { key: { eq: input.teamKey.toUpperCase() } } });
+  if (input.stateName) parts.push({ state: { name: { eqIgnoreCase: input.stateName } } });
+  if (input.words) parts.push(...titleFilter(input.words).and);
+  if (!input.includeFinished) parts.push({ state: { type: { nin: ["completed", "canceled", "duplicate"] } } });
+  type Page = { issues?: { nodes?: BoardIssue[]; pageInfo?: { hasNextPage?: boolean } } | null };
+  const reply = await graphql<Page>(connection, fetchImpl, scopeQuery, { filter: { and: parts }, first: input.first, after: null });
+  if (!reply.data?.issues) throw reply.errors.length ? graphqlError(reply.errors, reply.headers) : new ExternalError("EXTERNAL_INVALID", "Linear rejected the request.");
+  const seen = new Set<string>();
+  const issues: LinearIssueRow[] = [];
+  for (const node of reply.data.issues.nodes || []) {
+    if (!node?.identifier) continue;
+    const row = issueRow(connection, node);
+    if (seen.has(row.key)) continue;
+    seen.add(row.key);
+    issues.push(row);
+  }
+  return { issues, truncated: !!reply.data.issues.pageInfo?.hasNextPage };
+}
+
 /** The workflow states of a team, or of the teams of the loaded issues for Assigned to me (none without issues). */
 async function scopeStates(connection: StoredConnection, fetchImpl: Fetch, scope: { teamId?: string }, issues: readonly LinearIssueRow[]): Promise<LinearState[]> {
   const teamIds = scope.teamId ? [scope.teamId] : [...new Set(issues.map((i) => i.teamId).filter(Boolean))];
