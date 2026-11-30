@@ -36,7 +36,8 @@ import type { ConnectorService } from "./connectors/service";
 import { ExternalError } from "./connectors/http";
 import { logFailure } from "./error-report";
 import { cardPlanView, clearPlan, planMissing, planTarget, setPlan } from "./plans";
-import { BoardService } from "./service";
+import { BoardService, type CreateOptions } from "./service";
+import { linearBranchOf } from "./start-card";
 import { BoardStore, columnOrder, setTags } from "./store";
 import { digest } from "./tool-context";
 import { checkGroup, ToolError } from "./tool-error";
@@ -328,6 +329,9 @@ export class AgentCards {
     const release = this.reserve(caller.agentId, caller.dispatcher);
     // Why an inherited umbrella did not take the card (UMBRELLA-SPEC §4.1, D11); the card is made either way.
     const notices: string[] = [];
+    // The worktree branches as the Linear issue's own branch (START-CARD-SPEC §6); `checkout` comes back set when it
+    // checked out an existing one.
+    const options: CreateOptions = chosen && linear ? { linearBranch: await linearBranchOf(linear.external, this.connectors) } : {};
     let task: Task;
     try {
       task = await this.board.createTask(
@@ -350,6 +354,7 @@ export class AgentCards {
         this.api(),
         { agentId: caller.agentId, ...(caller.groupId !== undefined ? { groupId: caller.groupId } : {}), ...(caller.dispatcher ? { dispatcher: true } : {}), notices },
         chosen && { refName: chosen.refName, baseRef: chosen.taskBaseRef, ...(chosen.branchedFrom ? { branchedFrom: chosen.branchedFrom } : {}) },
+        options,
       );
     } catch (e) {
       release();
@@ -363,16 +368,18 @@ export class AgentCards {
     if (plan) await this.planOnCreate(caller, task.id, plan);
     if (linear) await this.linearOnCreate(caller, task.id, linear);
     const after = await this.store.read();
-    const base: WorktreeBase | undefined = chosen && {
-      ref: chosen.refName,
-      from: chosen.from,
-      ...(chosen.branchedFrom ? { parentTaskId: chosen.branchedFrom.taskId, ahead: chosen.branchedFrom.ahead } : {}),
-    };
+    const base: WorktreeBase | undefined = options.checkout
+      ? { ref: options.checkout, from: "checkout" }
+      : chosen && {
+          ref: chosen.refName,
+          from: chosen.from,
+          ...(chosen.branchedFrom ? { parentTaskId: chosen.branchedFrom.taskId, ahead: chosen.branchedFrom.ahead } : {}),
+        };
     return {
       card: cardView(after, this.project(after, caller), after.tasks.find((t) => t.id === task.id) ?? task, await this.linearView(after, task.id)),
       replayed: false,
       ...(base ? { base } : {}),
-      ...(chosen?.warnings.length ? { warnings: chosen.warnings } : {}),
+      ...(chosen?.warnings.length && !options.checkout ? { warnings: chosen.warnings } : {}),
       ...(notices.length ? { notice: notices.join("\n") } : {}),
     };
   }

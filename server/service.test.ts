@@ -387,6 +387,79 @@ test("worktree card without a branch name uses the generated branch", async () =
     source: { kind: "worktree", branchName: expect.stringMatching(/^kanban\/new-card-[0-9a-f]{6}$/) },
   });
 });
+/** A git repo with one commit in the project root, and a Linear connection whose issues carry the given branch names. */
+async function linearSetup(branches: Record<string, string | undefined>) {
+  const x = await setup();
+  const run = (...args: string[]) => git("git", ["-C", x.a, "-c", "user.email=t@t", "-c", "user.name=t", ...args]);
+  await run("init", "-q", "-b", "main");
+  await run("commit", "-q", "--allow-empty", "-m", "init");
+  x.service.connectors = {
+    resolve: async (connectionId: string, key: string) => ({
+      external: { connectionId, provider: connectionId === "gh" ? "github" : "linear", itemType: "issue", key, remoteId: `id-${key}` },
+      url: `https://example.test/${connectionId}/${key}`,
+      title: key,
+    }),
+    cached: async (ref: { key: string }) => ({ branchName: branches[ref.key] }),
+  } as never;
+  const worktree = (more: Record<string, unknown> = {}) =>
+    ({ ...x.input, operationId: `op-${Math.random()}`, mode: "worktree" as const, branchName: "", externals: [{ connectionId: "lin", key: "ZEN-1", itemType: "issue" as const }], ...more });
+  return { ...x, run, worktree };
+}
+test("a worktree card with a Linear issue and no branch name branches as the issue's Linear branch (START-CARD-SPEC §6)", async () => {
+  const x = await linearSetup({ "ZEN-1": "noah/zen-1-fix" });
+  const card = await x.service.createTask(x.worktree(), x.paseo);
+  expect(x.create.mock.calls[0][0]).toMatchObject({ source: { kind: "worktree", action: "branch-off", refName: "refs/heads/main", branchName: "noah/zen-1-fix" } });
+  expect(card.baseRef).toBe("refs/heads/main");
+  // The same name typed in the field follows the same rules.
+  x.create.mockResolvedValueOnce({ id: "workspace-2" });
+  await x.service.createTask(x.worktree({ branchName: " noah/zen-1-fix " }), x.paseo);
+  expect(x.create.mock.calls[1][0]).toMatchObject({ source: { action: "branch-off", branchName: "noah/zen-1-fix" } });
+  // Another tracker's issue, or a Linear issue without a branch name, gives the generated name.
+  x.create.mockResolvedValueOnce({ id: "workspace-3" });
+  await x.service.createTask(x.worktree({ externals: [{ connectionId: "gh", key: "o/r#1", itemType: "issue" }] }), x.paseo);
+  expect(x.create.mock.calls[2][0]).toMatchObject({ source: { branchName: expect.stringMatching(/^kanban\/new-card-[0-9a-f]{6}$/) } });
+  x.create.mockResolvedValueOnce({ id: "workspace-4" });
+  await x.service.createTask(x.worktree({ externals: [{ connectionId: "lin", key: "ZEN-2", itemType: "issue" }] }), x.paseo);
+  expect(x.create.mock.calls[3][0]).toMatchObject({ source: { branchName: expect.stringMatching(/^kanban\/new-card-[0-9a-f]{6}$/) } });
+});
+test("a worktree card's Linear branch that exists is checked out when free, and gives the generated name when a worktree has it", async () => {
+  const x = await linearSetup({ "ZEN-1": "noah/zen-1-free", "ZEN-2": "noah/zen-2-taken" });
+  await x.run("branch", "noah/zen-1-free");
+  const card = await x.service.createTask(x.worktree(), x.paseo);
+  expect(x.create.mock.calls[0][0]).toMatchObject({ source: { kind: "worktree", action: "checkout", refName: "noah/zen-1-free" } });
+  expect(x.create.mock.calls[0][0]).not.toHaveProperty("source.branchName");
+  // A checkout has no base of its own to record, as a start's (§4.1).
+  expect(card.baseRef).toBeUndefined();
+  // The same name typed in the field is the same checkout.
+  x.create.mockResolvedValueOnce({ id: "workspace-2" });
+  await x.service.createTask(x.worktree({ branchName: "noah/zen-1-free" }), x.paseo);
+  expect(x.create.mock.calls[1][0]).toMatchObject({ source: { action: "checkout", refName: "noah/zen-1-free" } });
+  await x.run("worktree", "add", "-q", join(x.root, "other"), "-b", "noah/zen-2-taken");
+  x.create.mockResolvedValueOnce({ id: "workspace-3" });
+  await x.service.createTask(x.worktree({ externals: [{ connectionId: "lin", key: "ZEN-2", itemType: "issue" }] }), x.paseo);
+  expect(x.create.mock.calls[2][0]).toMatchObject({ source: { action: "branch-off", refName: "refs/heads/main", branchName: expect.stringMatching(/^kanban\/new-card-[0-9a-f]{6}$/) } });
+});
+test("a worktree card's Linear branch only on origin is tracked, then checked out", async () => {
+  const x = await linearSetup({ "ZEN-1": "noah/zen-1-remote" });
+  const remote = join(x.root, "remote.git");
+  await git("git", ["init", "-q", "--bare", remote]);
+  await x.run("remote", "add", "origin", remote);
+  await x.run("push", "-q", "origin", "main:noah/zen-1-remote");
+  await x.run("fetch", "-q", "origin");
+  await x.service.createTask(x.worktree(), x.paseo);
+  expect(x.create.mock.calls[0][0]).toMatchObject({ source: { action: "checkout", refName: "noah/zen-1-remote" } });
+  expect((await x.run("rev-parse", "--abbrev-ref", "noah/zen-1-remote@{upstream}")).stdout.trim()).toBe("origin/noah/zen-1-remote");
+});
+test("a typed branch name that already exists, other than the Linear one, is refused before any workspace is made", async () => {
+  const x = await linearSetup({ "ZEN-1": "noah/zen-1-fix" });
+  await x.run("branch", "mine");
+  await expect(x.service.createTask(x.worktree({ branchName: "mine" }), x.paseo)).rejects.toThrow(
+    "Branch mine already exists. Leave the field empty or pick another name.",
+  );
+  await expect(x.service.createTask(x.worktree({ branchName: "mine", externals: undefined }), x.paseo)).rejects.toThrow("Branch mine already exists.");
+  expect(x.create).not.toHaveBeenCalled();
+  expect((await x.store.read()).tasks).toHaveLength(0);
+});
 test("a new card is appended after fractional or reordered positions in its column", async () => {
   const x = await setup();
   let n = 0;

@@ -38,6 +38,8 @@ import { ToolError } from "./tool-error";
 import { runPaseo } from "./paseo-cli";
 import { columnEnd } from "../shared/group-order";
 import { actualBranchedFrom, dropUpstream, projectWorktreeBase, remoteBase } from "./base-ref";
+import { linearBranchOf, linearBranchSource, refExists } from "./start-card";
+import { familyOf, type ExternalRef } from "../shared/connectors";
 
 const execute = promisify(execFile);
 type RemoveResult = z.infer<typeof removeProjectRpc.output>;
@@ -47,6 +49,12 @@ export const paseoHome = () =>
   process.env.PASEO_HOME || resolve(homedir(), ".paseo");
 /** An agent's worktree card whose base was already chosen (START-CARD-SPEC §11.3). */
 export type WorktreeBranch = { refName: string; baseRef: string; branchedFrom?: BranchedFrom };
+/**
+ * Internal create options, not part of the RPC. `linearBranch`: the Linear branch name of an issue the caller links
+ * after the card is made (an agent's `linear`), so the worktree branches as it (START-CARD-SPEC §6); `checkout` is
+ * set by the create when the worktree checked out an existing branch instead of making one.
+ */
+export type CreateOptions = { linearBranch?: string | null; checkout?: string };
 
 /**
  * Branch for a worktree card created without an explicit name. Derived from the
@@ -481,7 +489,7 @@ export class BoardService {
    * the base the card stores, and the parent it branched from. `by.notices` collects what the caller should tell the
    * creator (an inherited umbrella the card did not join, D11); `by.dispatcher`: the dispatcher made it.
    */
-  async createTask(input: TaskInput, paseo: PaseoApi, by?: CardCreator, branch?: WorktreeBranch) {
+  async createTask(input: TaskInput, paseo: PaseoApi, by?: CardCreator, branch?: WorktreeBranch, options?: CreateOptions) {
     const findingId = input.insightFindingId;
     if (findingId) {
       if (!this.insightFindings) throw new Error("Workflow insights are unavailable.");
@@ -489,14 +497,23 @@ export class BoardService {
       const board = await this.store.read();
       if (!board.tasks.some((t) => t.operationId === input.operationId)) await this.insightFindings.check(input.projectId, findingId);
     }
-    const task = await this.createCard(input, paseo, by, branch);
+    const task = await this.createCard(input, paseo, by, branch, options);
     if (findingId)
       await this.insightFindings!.accept(input.projectId, findingId, task.id).catch((e) =>
         logFailure("Workflow insights suggestion not marked accepted:", e),
       );
     return task;
   }
-  private createCard(input: TaskInput, paseo: PaseoApi, by?: CardCreator, branch?: WorktreeBranch) {
+  /**
+   * The Linear branch a new worktree card branches as (START-CARD-SPEC §6): the caller's `linearBranch`, else the
+   * `branchName` of the first Linear issue among the card's external inputs, already read; null when there is none.
+   */
+  private async linearBranch(externals: readonly { external: ExternalRef }[], options: CreateOptions | undefined) {
+    if (options?.linearBranch) return options.linearBranch;
+    const issue = externals.find((t) => familyOf(t.external.provider) === "linear" && t.external.itemType === "issue");
+    return issue ? linearBranchOf(issue.external, this.connectors) : null;
+  }
+  private createCard(input: TaskInput, paseo: PaseoApi, by?: CardCreator, branch?: WorktreeBranch, options?: CreateOptions) {
     return this.serialize(async () => {
       const board = await this.store.read();
       const previous = board.tasks.find(
@@ -561,7 +578,7 @@ export class BoardService {
         if (board.tasks.some((t) => t.workspaceId === workspaceId))
           throw new Error("Workspace is already bound to another card.");
       } else {
-        const branchName =
+        let branchName =
           input.mode === "worktree"
             ? input.branchName?.trim() || generatedBranchName(input.title, input.operationId)
             : undefined;
@@ -569,6 +586,30 @@ export class BoardService {
           input.mode === "worktree"
             ? (branch?.refName ?? (await projectWorktreeBase(sourcePath, project.baseRef, input.baseRef)))
             : undefined;
+        // An existing branch the worktree checks out instead of making one (START-CARD-SPEC §4.1, §6).
+        let checkout: string | undefined;
+        if (input.mode === "worktree") {
+          const typed = input.branchName?.trim() || "";
+          const linear = await this.linearBranch(externals, options);
+          if (linear && (!typed || typed === linear)) {
+            const source = await linearBranchSource(
+              sourcePath,
+              linear,
+              generatedBranchName(input.title, input.operationId),
+              async (name) => ({ action: "branch-off", refName: baseRef!, branchName: name }),
+              `operation ${input.operationId}`,
+            );
+            if (source.action === "checkout") checkout = source.refName;
+            else branchName = source.branchName;
+          } else if (typed && (await refExists(sourcePath, `refs/heads/${typed}`)))
+            throw new Error(`Branch ${typed} already exists. Leave the field empty or pick another name.`);
+        }
+        // A checkout has no base of its own to record, as for a start (START-CARD-SPEC §4.1).
+        if (checkout) {
+          baseRef = undefined;
+          branchName = checkout;
+          if (options) options.checkout = checkout;
+        }
         cardBaseRef = baseRef && (branch?.baseRef ?? baseRef);
         const intent = createHash("sha256")
           .update(
@@ -579,6 +620,7 @@ export class BoardService {
               baseRef,
               branchName,
               title: input.title,
+              ...(checkout ? { action: "checkout" } : {}),
             }),
           )
           .digest("hex")
@@ -593,18 +635,20 @@ export class BoardService {
                   path: sourcePath,
                   projectId: project.paseoProjectId,
                 }
-              : {
-                  kind: "worktree",
-                  cwd: sourcePath,
-                  projectId: project.paseoProjectId,
-                  action: "branch-off",
-                  refName: baseRef,
-                  branchName,
-                },
+              : checkout
+                ? { kind: "worktree", cwd: sourcePath, projectId: project.paseoProjectId, action: "checkout", refName: checkout }
+                : {
+                    kind: "worktree",
+                    cwd: sourcePath,
+                    projectId: project.paseoProjectId,
+                    action: "branch-off",
+                    refName: baseRef,
+                    branchName,
+                  },
         });
         workspaceId = created.id;
         // The commit the worktree really branched from: the parent may have moved since the decision (§11.4).
-        if (branch?.branchedFrom) {
+        if (branch?.branchedFrom && !checkout) {
           const made = await paseo.workspaces.ref(created.id).refresh().catch(() => null);
           branchedFrom = await actualBranchedFrom(made?.workspaceDirectory, branch.baseRef, branch.branchedFrom);
         }

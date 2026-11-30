@@ -361,9 +361,9 @@ test("set_plan and clear_plan: project scope, setting, archived, the agent's dra
 
 /** A Linear connection that sees ZEN-9132 and ZEN-9133 only. */
 function fakeLinear(unavailable = false) {
-  const issues: Record<string, { title: string; status: string }> = {
-    "ZEN-9132": { title: "Link cards to Linear", status: "In Progress" },
-    "ZEN-9133": { title: "Backfill links", status: "Todo" },
+  const issues: Record<string, { title: string; status: string; branchName?: string }> = {
+    "ZEN-9132": { title: "Link cards to Linear", status: "In Progress", branchName: "noah/zen-9132-link-cards" },
+    "ZEN-9133": { title: "Backfill links", status: "Todo", branchName: "noah/zen-9133-backfill" },
   };
   return {
     recognizeLinear: async (text: string) => {
@@ -376,7 +376,8 @@ function fakeLinear(unavailable = false) {
         title: `${key} ${issues[key]!.title}`,
       };
     },
-    cached: async (ref: { key: string }) => (issues[ref.key] ? ({ summary: issues[ref.key]!.title, status: issues[ref.key]!.status } as never) : undefined),
+    cached: async (ref: { key: string }) =>
+      issues[ref.key] ? ({ summary: issues[ref.key]!.title, status: issues[ref.key]!.status, branchName: issues[ref.key]!.branchName } as never) : undefined,
   };
 }
 const linearInputs = async (x: Awaited<ReturnType<typeof setup>>, taskId: string) =>
@@ -407,6 +408,22 @@ test("create_card with linear: read through Linear before anything is made, save
   expect(listed.cards[0]!.linear).toMatchObject({ key: "ZEN-9132", state: "In Progress" });
   expect((await x.cards.list(x.card, {})).cards.find((c) => c.taskId === "t")).not.toHaveProperty("linear");
   expect((await x.cards.get(x.card, { taskId: "t" })).card.linear).toBeNull();
+});
+
+test("create_card with linear and workspace=worktree branches as the issue's Linear branch (START-CARD-SPEC §6, §7)", async () => {
+  const x = await setup();
+  x.cards.connectors = fakeLinear();
+  execFileSync("git", ["-C", x.a, "init", "-q", "-b", "main"]);
+  execFileSync("git", ["-C", x.a, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"]);
+  const made = await x.cards.create(x.board, { title: "Linked", workspace: "worktree", idempotencyKey: "linked", linear: "ZEN-9132" });
+  expect(x.workspaces[0].source).toMatchObject({ kind: "worktree", action: "branch-off", refName: "refs/heads/main", branchName: "noah/zen-9132-link-cards" });
+  expect(made.base).toMatchObject({ ref: "refs/heads/main", from: "project" });
+  // A free local branch of that name is checked out; the result says so and the card records no base.
+  execFileSync("git", ["-C", x.a, "branch", "noah/zen-9133-backfill"]);
+  const checked = await x.cards.create(x.board, { title: "Backfill", workspace: "worktree", idempotencyKey: "backfill", linear: "ZEN-9133" });
+  expect(x.workspaces[1].source).toMatchObject({ kind: "worktree", action: "checkout", refName: "noah/zen-9133-backfill" });
+  expect(checked.base).toEqual({ ref: "noah/zen-9133-backfill", from: "checkout" });
+  expect((await x.store.read()).tasks.find((t) => t.id === checked.card.taskId)!.baseRef).toBeUndefined();
 });
 
 test("create_card with linear but no Linear connection, or one that is down, is refused", async () => {
