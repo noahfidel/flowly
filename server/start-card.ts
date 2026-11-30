@@ -13,6 +13,7 @@ import { parseTemplate, promptState, renderStartPrompt } from "../shared/start-p
 import { startCardInputSchema, type StartCardInput, type StartCardResult, type ToolPreparation, type WorktreeBase } from "../shared/tools";
 import type { AgentCards, CardCaller } from "./agent-cards";
 import type { ConnectorService } from "./connectors/service";
+import type { ExternalRef } from "../shared/connectors";
 import { logFailure } from "./error-report";
 import { generatedBranchName } from "./service";
 import { actualBranchedFrom, dropUpstream, projectWorktreeBase, remoteBase } from "./base-ref";
@@ -75,11 +76,11 @@ const worktreeBaseOf = (request: WorktreeRequest): WorktreeBase =>
         from: request.base?.from ?? "project",
         ...(request.base?.branchedFrom ? { parentTaskId: request.base.branchedFrom.taskId, ahead: request.base.branchedFrom.ahead } : {}),
       };
-type BranchSource = { action: "branch-off"; refName: string; branchName: string } | { action: "checkout"; refName: string };
+export type BranchSource = { action: "branch-off"; refName: string; branchName: string } | { action: "checkout"; refName: string };
 type Workspace = { workspaceKind?: string | null; workspaceDirectory?: string | null };
 
 /** Whether git accepts `name` as a branch name. */
-async function validBranchName(name: string) {
+export async function validBranchName(name: string) {
   if (!name || name.startsWith("-")) return false;
   try {
     const { stdout } = await execute("git", ["check-ref-format", "--branch", name], { timeout: 10000 });
@@ -89,7 +90,7 @@ async function validBranchName(name: string) {
   }
 }
 
-async function refExists(root: string, ref: string) {
+export async function refExists(root: string, ref: string) {
   try {
     await execute("git", ["-C", root, "show-ref", "--verify", "--quiet", ref], { timeout: 10000 });
     return true;
@@ -125,6 +126,51 @@ export async function linearBranchFor(task: Task, board: Board, connectors: Pick
     logFailure("Flowly Linear branch name not read:", e, task.id);
     return null;
   }
+}
+
+/**
+ * The `branchName` a Linear issue's last read summary carries (START-CARD-SPEC §6), for a card being created: its
+ * issue was just read, so no new request is made. Null when there is none, it can't be read, or git rejects it.
+ */
+export async function linearBranchOf(ref: ExternalRef, connectors: Pick<ConnectorService, "cached"> | undefined): Promise<string | null> {
+  if (!connectors) return null;
+  try {
+    const name = (await connectors.cached(ref))?.branchName?.trim();
+    return name && (await validBranchName(name)) ? name : null;
+  } catch (e) {
+    logFailure("Flowly Linear branch name not read:", e, `${ref.connectionId} ${ref.key}`);
+    return null;
+  }
+}
+
+/**
+ * Where a worktree for a Linear branch `wanted` comes from (START-CARD-SPEC §4.1, §6): a local branch no worktree has
+ * checked out is checked out; one only on origin gets a local branch tracking it, then checked out; a branch another
+ * worktree has, or a tracking branch git won't make, gives a new branch `generated`; a branch that is nowhere is made
+ * under the Linear name. `branchOff` decides where a new branch starts, only when one is made.
+ */
+export async function linearBranchSource(
+  root: string,
+  wanted: string,
+  generated: string,
+  branchOff: (branchName: string) => Promise<BranchSource>,
+  context: string,
+): Promise<BranchSource> {
+  if (await refExists(root, `refs/heads/${wanted}`)) {
+    const taken = await checkedOutBranches(root).catch(() => null);
+    return taken && !taken.has(wanted) ? { action: "checkout", refName: wanted } : branchOff(generated);
+  }
+  if (await refExists(root, `refs/remotes/origin/${wanted}`)) {
+    // Only on the remote: a local branch tracking it, which nothing has checked out yet.
+    try {
+      await execute("git", ["-C", root, "branch", "--track", wanted, `origin/${wanted}`], { timeout: 10000 });
+      return { action: "checkout", refName: wanted };
+    } catch (e) {
+      logFailure("Flowly Linear tracking branch not made:", e, context);
+      return branchOff(generated);
+    }
+  }
+  return branchOff(wanted);
 }
 
 /**
@@ -415,24 +461,7 @@ export class CardStarter {
     const decide = async () =>
       (choice ??= await chooseBase({ project, root, parents: openParents(board, task.id), explicit, human: caller.human, projectBase, paseo }));
     const branchOff = async (branchName: string): Promise<BranchSource> => ({ action: "branch-off", refName: (await decide()).refName, branchName });
-    let source: BranchSource | null = null;
-    if (wanted) {
-      const local = await refExists(root, `refs/heads/${wanted}`);
-      if (local) {
-        const taken = await checkedOutBranches(root).catch(() => null);
-        source = taken && !taken.has(wanted) ? { action: "checkout", refName: wanted } : await branchOff(generated);
-      } else if (await refExists(root, `refs/remotes/origin/${wanted}`)) {
-        // Only on the remote: a local branch tracking it, which nothing has checked out yet.
-        try {
-          await execute("git", ["-C", root, "branch", "--track", wanted, `origin/${wanted}`], { timeout: 10000 });
-          source = { action: "checkout", refName: wanted };
-        } catch (e) {
-          logFailure("Flowly start_card tracking branch not made:", e, `card ${task.id}`);
-          source = await branchOff(generated);
-        }
-      }
-    }
-    source ??= await branchOff(wanted ?? generated);
+    const source = wanted ? await linearBranchSource(root, wanted, generated, branchOff, `card ${task.id}`) : await branchOff(generated);
     const decided = choice as Awaited<ReturnType<typeof chooseBase>> | null;
     const request: WorktreeRequest = {
       title: task.title,
