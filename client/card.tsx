@@ -127,6 +127,7 @@ export function TaskCard({
   details = false,
   flash = false,
   dragging,
+  dragActive = false,
   disabled,
   drag,
   onOpen,
@@ -180,6 +181,8 @@ export function TaskCard({
   /** Briefly emphasize a card whose status just changed (often an automatic move). */
   flash?: boolean;
   dragging?: boolean;
+  /** Some card on the board is being dragged: no hover row anywhere, so lanes keep their height (CARD-DISPLAY-SPEC §2.2). */
+  dragActive?: boolean;
   disabled?: boolean;
   drag?: CardDrag;
   onOpen(): void;
@@ -284,14 +287,16 @@ export function TaskCard({
     sessionsShown: display.sessions,
     snoozed: attentionSnoozed,
   });
-  // The hover row (CARD-DISPLAY-SPEC §2.2): desktop only, while the card is pointed at, focused or selected.
+  // The hover row (CARD-DISPLAY-SPEC §2.2): desktop only, while the card is pointed at or selected; never during a drag.
+  // Not on focus: a click focuses the card and would keep the row open.
   const factProps: CardFactsProps = { task, workspace, umbrella, workpad, ideas, sessions: footer.sessions, display };
-  const factsOpen = (details || (!touch && (hovered || focused || selected))) && cardHasFacts(factProps);
+  const factsOpen = (details || (!touch && !dragActive && !dragging && (hovered || selected))) && cardHasFacts(factProps);
   const facts = <CardFacts {...factProps} />;
   const showProgress = lines.progress && !!progress;
   const showOutput = lines.output && !!output;
-  // The row takes the last activity line's place, so the card keeps its height.
-  const swap = factsOpen && (showProgress || showOutput);
+  // The row takes the last activity line's place, so the card keeps its height. The preview (`details`) shows it as an
+  // extra line instead, so the Activity line choice stays visible there.
+  const swap = factsOpen && !details && (showProgress || showOutput);
   return (
     <Animated.View
       {...(drag && !disabled ? pan.panHandlers : {})}
@@ -402,7 +407,7 @@ export function TaskCard({
             {task.title}
           </Label>
           {/* No activity line to stand in for: the hover row opens under the title. */}
-          {!showProgress && !showOutput && (
+          {!showProgress && !showOutput && !details && (
             <Collapse open={factsOpen} id={`${task.id}:facts`} style={{ paddingTop: space[2] }}>
               {facts}
             </Collapse>
@@ -410,6 +415,7 @@ export function TaskCard({
         </View>
         {showProgress && (swap && !showOutput ? facts : <ProgressLine state={progress!.state} time={relativeTime(progress!.at)} />)}
         {showOutput && (swap ? facts : <OutputLine output={output!} time={outputTime} />)}
+        {details && factsOpen && facts}
         <CardFooterRow footer={footer} review={review} externalKey={display.external ? externalKey : ""} externalFamily={externalFamily} />
       </Pressable>
       <ReviewStrip taskId={task.id} review={task.review} running={reviewing(task)} />

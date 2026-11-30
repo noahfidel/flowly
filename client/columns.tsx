@@ -231,7 +231,8 @@ export function DesktopColumns({
   initialScroll?: BoardScroll;
   /** Every scroll of the board or a lane; cheap (no state), for the group's scroll memory. */
   onScrollChange?(scroll: BoardScroll): void;
-  renderCard(task: Task, drag: CardDrag, dragging: boolean): ReactNode;
+  /** `dragActive`: some card is being dragged (only flips at drag start and end, so memoized cards stay put meanwhile). */
+  renderCard(task: Task, drag: CardDrag, dragging: boolean, dragActive: boolean): ReactNode;
   onAdd(status: Status): void;
   onDrop(input: Placement): void;
 }) {
@@ -596,7 +597,7 @@ export function DesktopColumns({
                 cards.current[t.id] = { y, height };
               }}
             >
-              {renderCard(t, stableDrag, dragging?.task.id === t.id)}
+              {renderCard(t, stableDrag, dragging?.task.id === t.id, !!dragging)}
             </View>
           );
           const frameRef = (node: View | null) => {

@@ -2068,7 +2068,7 @@ function BoardContent(
   // changes, so opening a card, a menu or a filter does not recompute every
   // card of the lane in the same frame as its animation.
   const cardDerived = useMemo(
-    () => new WeakMap<Task, Omit<LiveTaskCardProps, "selected" | "flash" | "drag" | "dragging" | "disabled" | "display" | "onOpen" | "onOpenSession" | "onActions" | "menuFor">>(),
+    () => new WeakMap<Task, Omit<LiveTaskCardProps, "selected" | "flash" | "drag" | "dragging" | "dragActive" | "disabled" | "display" | "onOpen" | "onOpenSession" | "onActions" | "menuFor">>(),
     [cardIndex, receipts, summaryState, attentionByTask, managedIds, summaries.data, !!board, openIdeaCount, externalKeys, projectById, umbrellaById, allView, waitingIndex, factsByTask, sessionFacts, activityByWorkspace],
   );
   const derivedFor = (t: Task) => {
@@ -2105,7 +2105,7 @@ function BoardContent(
     cardDerived.set(t, derived);
     return derived;
   };
-  const renderCard = (t: Task, drag?: CardDrag, dragging = false) => (
+  const renderCard = (t: Task, drag?: CardDrag, dragging = false, dragActive = false) => (
     <LiveTaskCard
       key={t.id}
       {...derivedFor(t)}
@@ -2115,6 +2115,7 @@ function BoardContent(
       flash={flashing.has(t.id)}
       drag={drag}
       dragging={dragging}
+      dragActive={dragActive}
       disabled={pending || !!projectOf(t)?.archivedAt || !!t.archivedAt}
       onOpen={openCard}
       onOpenSession={compact ? undefined : openCardSession}
