@@ -1761,7 +1761,6 @@ const catalog: Catalog = {
   "Merged": "Mesclado",
   "Open card {card}: pull request {number} · {state}": "Abrir o cartão {card}: pull request {number} · {state}",
   "Open card {card}: pull request {number}": "Abrir o cartão {card}: pull request {number}",
-  "Your PR": "Seu PR",
   "Open card {card}: pull request {number} · {state} · your PR": "Abrir o cartão {card}: pull request {number} · {state} · seu PR",
   "Open card {card}: pull request {number} · your PR": "Abrir o cartão {card}: pull request {number} · seu PR",
   "{prs}, {mine} yours": "{prs}, {mine} seus",

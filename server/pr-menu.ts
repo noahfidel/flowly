@@ -102,7 +102,7 @@ async function inParallel<T>(items: readonly T[], work: (item: T) => Promise<voi
   );
 }
 
-export type PrMenuRow = BoardPr & { state: PrState; mine: boolean | null; prTitle: string };
+export type PrMenuRow = BoardPr & { state: PrState; mine: boolean | null; prTitle: string; author: string };
 
 const sameLogin = (author: string | undefined, login: string | null | undefined) => (author && login ? author.toLowerCase() === login.toLowerCase() : null);
 
@@ -186,11 +186,11 @@ export async function listPrs(
         const ghKey = ghRows.get(i);
         if (ghKey) {
           const hit = ghStates.get(ghKey.toLowerCase());
-          return { ...r, prTitle: hit?.title ?? "", state: hit?.state ?? "", mine: sameLogin(hit?.author, ghLogin) };
+          return { ...r, prTitle: hit?.title ?? "", author: hit?.author?.trim() ?? "", state: hit?.state ?? "", mine: sameLogin(hit?.author, ghLogin) };
         }
         const ref = refs.get(i);
         const summary = ref ? (found.get(refKey(ref)) ?? cached.get(refKey(ref)))?.summary : undefined;
-        return { ...r, prTitle: summary?.summary?.trim() ?? "", state: prStateOf(summary?.status), mine: ref ? sameLogin(summary?.author, logins.get(ref.connectionId)) : null };
+        return { ...r, prTitle: summary?.summary?.trim() ?? "", author: summary?.author?.trim() ?? "", state: prStateOf(summary?.status), mine: ref ? sameLogin(summary?.author, logins.get(ref.connectionId)) : null };
       }),
     };
     reads.mineIndex?.record(result.rows);
@@ -198,7 +198,7 @@ export async function listPrs(
   } catch (error) {
     log("Flowly pull request states failed:", error, `${rows.length} rows`);
     // A failed read learns nothing about authors, so the "yours" index keeps what the last good read found (D20).
-    return { rows: rows.map((r) => ({ ...r, prTitle: "", state: "" as const, mine: null })) };
+    return { rows: rows.map((r) => ({ ...r, prTitle: "", author: "", state: "" as const, mine: null })) };
   }
 }
 

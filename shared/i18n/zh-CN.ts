@@ -1761,7 +1761,6 @@ const catalog: Catalog = {
   "Merged": "已合并",
   "Open card {card}: pull request {number} · {state}": "打开卡片 {card}：拉取请求 {number} · {state}",
   "Open card {card}: pull request {number}": "打开卡片 {card}：拉取请求 {number}",
-  "Your PR": "你的 PR",
   "Open card {card}: pull request {number} · {state} · your PR": "打开卡片 {card}：拉取请求 {number} · {state} · 你的 PR",
   "Open card {card}: pull request {number} · your PR": "打开卡片 {card}：拉取请求 {number} · 你的 PR",
   "{prs}, {mine} yours": "{prs}，其中 {mine} 个是你的",

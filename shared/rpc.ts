@@ -514,6 +514,8 @@ export const listPrs = defineRpc({
         title: z.string(),
         /** The PR's own title from GitHub, trimmed; "" when not known (PR-MENU-SPEC D25). */
         prTitle: z.string(),
+        /** The PR author's login, trimmed; "" when not known (PR-MENU-SPEC D27). */
+        author: z.string(),
         createdAt: z.string(),
         state: z.enum(["draft", "open", "merged", "closed", ""]),
         hidden: z.boolean(),

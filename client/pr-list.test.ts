@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Status } from "../shared/model";
-import { hiddenPrRows, isOwnPr, mineNote, prChipText, prCount, prListRead, prRowTitle, prRowDetail, prSections, prStateCue, type PrListRow } from "./pr-list";
+import { hiddenPrRows, mineNote, prChipText, prCount, prListRead, prRowTitle, prRowSubtext, prSections, prStateCue, type PrListRow } from "./pr-list";
 
 /** The pull requests menu (PR-MENU-SPEC §1 D5, §2.3): sections, their order and each row's text. */
 
@@ -19,6 +19,7 @@ const row = (taskId: string, number: string, s: number, over: Partial<PrListRow>
   state: "open",
   hidden: false,
   mine: null,
+  author: "",
   ...over,
 });
 const lanes: Record<string, Status> = { dev: "development", review: "in_review", done: "integrated", todo: "todo", blocked: "blocked", design: "design" };
@@ -63,11 +64,12 @@ test("row title: the number, then the artifact title unless it only repeats the 
   expect(prRowTitle(row("t", "#5", 0, { kind: "review", title: "PR review: o/r#5" }), "Review the API change")).toBe("#5 Review the API change");
 });
 
-test("row detail: repo · card · lane, with the project first when several are shown; review rows omit the card", () => {
-  expect(prRowDetail(row("t", "#1", 0), { card: "Card A", lane: "In review" })).toBe("o/r · Card A · In review");
-  expect(prRowDetail(row("t", "#1", 0, { repo: "" }), { card: "Card A", lane: "In review" })).toBe("Card A · In review");
-  expect(prRowDetail(row("t", "#1", 0), { card: "Card A", lane: "In review", project: "Web" })).toBe("Web · o/r · Card A · In review");
-  expect(prRowDetail(row("t", "#1", 0, { kind: "review" }), { card: "Card A", lane: "Todo" })).toBe("o/r · Todo");
+test("row subtext: state, author, project (when several), repo, card, lane; unknown parts are left out; review rows omit the card", () => {
+  const where = { card: "Card A", lane: "In review", state: "Open" };
+  expect(prRowSubtext(row("t", "#1", 0, { author: "ada" }), where)).toBe("Open · ada · o/r · Card A · In review");
+  expect(prRowSubtext(row("t", "#1", 0), { ...where, state: "" })).toBe("o/r · Card A · In review");
+  expect(prRowSubtext(row("t", "#1", 0, { author: "ada", repo: "" }), { ...where, project: "Web" })).toBe("Open · ada · Web · Card A · In review");
+  expect(prRowSubtext(row("t", "#1", 0, { kind: "review", author: "ada" }), { card: "Card A", lane: "Todo", state: "Draft" })).toBe("Draft · ada · o/r · Todo");
 });
 
 test("the chip's count sums the overview's per-card prs over the live cards of the shown projects", () => {
@@ -127,12 +129,6 @@ test("My PRs note: none known to be yours, or no login known at all", () => {
   expect(mineNote([review])).toBe("none");
   expect(mineNote([unknown, row("dev", "#5", 5, { mine: true, hidden: true })])).toBe("noLogin");
   expect(mineNote([])).toBeNull();
-});
-
-test("only a row known to be the user's gets the marker; unknown authors never do (D19)", () => {
-  expect(isOwnPr(row("t", "#1", 0, { mine: true }))).toBe(true);
-  expect(isOwnPr(row("t", "#1", 0, { mine: false }))).toBe(false);
-  expect(isOwnPr(row("t", "#1", 0, { mine: null }))).toBe(false);
 });
 
 test("the chip shows the yours count after a person icon only when it is above 0 (D20–D22)", () => {

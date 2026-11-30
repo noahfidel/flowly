@@ -645,12 +645,15 @@ export function Row({
   menu,
   testID,
   detailLines = 1,
-  titleHint,
+  titleLines = 1,
+  detailLeading,
 }: {
   title: string;
-  /** Web only: shown over the row while it is hovered, e.g. the full text of a truncated title; never shifts the layout. */
-  titleHint?: string;
+  /** Lines the title may take before it truncates; 1 by default. */
+  titleLines?: number;
   detail?: string;
+  /** Shown before the detail text on the same line (e.g. a state icon). */
+  detailLeading?: ReactNode;
   /** Lines the detail may take before it truncates; 1 by default. */
   detailLines?: number;
   icon?: string;
@@ -667,8 +670,6 @@ export function Row({
   testID?: string;
 }) {
   const { colors } = useTheme();
-  const [titleHover, setHover] = useState(false);
-  const hint = !touch && !!titleHint;
   return (
     <Pressable
       accessibilityRole="button"
@@ -677,7 +678,6 @@ export function Row({
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={onPress}
-      {...(hint ? { onHoverIn: () => setHover(true), onHoverOut: () => setHover(false) } : {})}
       {...(menu || {})}
       style={(state) => {
         const { pressed, hovered: hover, focused } = state as typeof state & { hovered?: boolean; focused?: boolean };
@@ -705,34 +705,23 @@ export function Row({
         <Icon name={icon} size={16} color={iconColor || colors.foregroundMuted} />
       )}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Label medium={selected} lines={1} selectable={false} size={font.base}>
+        <Label medium={selected} lines={titleLines} selectable={false} size={font.base}>
           {title}
         </Label>
-        {!!detail && (
+        {!!detail && (detailLeading ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+            {detailLeading}
+            <View style={{ flexShrink: 1, minWidth: 0 }}>
+              <Label muted size={font.sm} lines={detailLines} selectable={false}>
+                {detail}
+              </Label>
+            </View>
+          </View>
+        ) : (
           <Label muted size={font.sm} lines={detailLines} selectable={false}>
             {detail}
           </Label>
-        )}
-        {hint && titleHover && (
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              top: 22,
-              left: 0,
-              right: 0,
-              zIndex: 10,
-              backgroundColor: colors.surface2,
-              borderWidth: 1,
-              borderColor: colors.border,
-              borderRadius: radius.md,
-              paddingHorizontal: space[2],
-              paddingVertical: space[1],
-            }}
-          >
-            <Label size={font.sm} lines={3} selectable={false}>{titleHint}</Label>
-          </View>
-        )}
+        ))}
       </View>
       {/* The check sits before the trailing value so trailing values stay in one column. */}
       {selected && <Icon name="Check" size={16} color={colors.foreground} />}

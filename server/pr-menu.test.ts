@@ -397,3 +397,15 @@ test("prTitle: a fetched summary, a cached summary and gh give the title trimmed
   const failing: PrMenuReads = { ...fakeReads([github], {}), badges: async () => { throw new Error("offline"); } };
   expect((await listPrs(plainBoard(), ["p"], failing, () => {})).rows[0].prTitle).toBe("");
 });
+
+/** The author's login on a row (PR-MENU-SPEC D27): from the connector summary (fetched or cached) or gh, trimmed; "" when not read. */
+test("author: a fetched summary, a cached summary and gh give the login; a failed read gives none", async () => {
+  const board = { projects: [project("p")], tasks: [task("a")], artifacts: [artifact("a", "https://github.com/o/r/pull/1"), artifact("a", "https://github.com/o/r/pull/2")] };
+  const fetched = await listPrs(board, ["p"], fakeReads([github], { "o/r#1": { status: "Open", author: " ada " } }, [], { "o/r#2": { status: "Open", expired: false, author: "grace" } }), () => {});
+  expect(Object.fromEntries(fetched.rows.map((r) => [r.number, r.author]))).toEqual({ "#1": "ada", "#2": "grace" });
+  const g = ghSetup({}, { "o/r#1": "linus" });
+  const viaGh = await listPrs(plainBoard(), ["p"], { ...fakeReads([], {}), gh: g.gh, ghCache: g.ghCache });
+  expect(viaGh.rows[0].author).toBe("linus");
+  const failing: PrMenuReads = { ...fakeReads([github], {}), badges: async () => { throw new Error("offline"); } };
+  expect((await listPrs(plainBoard(), ["p"], failing, () => {})).rows[0].author).toBe("");
+});

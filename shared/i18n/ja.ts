@@ -1761,7 +1761,6 @@ const catalog: Catalog = {
   "Merged": "マージ済み",
   "Open card {card}: pull request {number} · {state}": "カード {card} を開く: プルリクエスト {number} · {state}",
   "Open card {card}: pull request {number}": "カード {card} を開く: プルリクエスト {number}",
-  "Your PR": "あなたの PR",
   "Open card {card}: pull request {number} · {state} · your PR": "カード {card} を開く: プルリクエスト {number} · {state} · あなたの PR",
   "Open card {card}: pull request {number} · your PR": "カード {card} を開く: プルリクエスト {number} · あなたの PR",
   "{prs}, {mine} yours": "{prs}、うち自分の {mine} 件",

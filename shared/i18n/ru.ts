@@ -1761,7 +1761,6 @@ const catalog: Catalog = {
   "Merged": "Слит",
   "Open card {card}: pull request {number} · {state}": "Открыть карточку {card}: пулл-реквест {number} · {state}",
   "Open card {card}: pull request {number}": "Открыть карточку {card}: пулл-реквест {number}",
-  "Your PR": "Ваш PR",
   "Open card {card}: pull request {number} · {state} · your PR": "Открыть карточку {card}: пулл-реквест {number} · {state} · ваш PR",
   "Open card {card}: pull request {number} · your PR": "Открыть карточку {card}: пулл-реквест {number} · ваш PR",
   "{prs}, {mine} yours": "{prs}, ваших: {mine}",

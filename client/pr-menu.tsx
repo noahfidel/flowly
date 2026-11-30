@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/react-native";
@@ -15,7 +15,7 @@ import { Button, IconButton, Label, Row, Theme, Toggle, font, noFocusRing, space
 import { stateColors } from "./state-colors";
 import { openQuickLink } from "./quick-links-row";
 import { usePrListQuery } from "./queries";
-import { hiddenPrRows, isOwnPr, mineNote, prListRead, prRowDetail, prRowTitle, prSections, prStateCue, type PrListRow, type PrSectionId } from "./pr-list";
+import { hiddenPrRows, mineNote, prListRead, prRowSubtext, prRowTitle, prSections, prStateCue, type PrListRow, type PrSectionId } from "./pr-list";
 import { useStableCallback } from "./stable";
 import { useBoardView } from "./board-view";
 import { prMenuClosesOn } from "./shortcuts";
@@ -38,7 +38,7 @@ type WebKeyEvent = {
   stopPropagation(): void;
 };
 
-type ShownRow = { hidden: boolean; key: string; taskId: string; url: string; state: PrState; title: string; detail: string; label: string; mine: boolean };
+type ShownRow = { hidden: boolean; key: string; taskId: string; url: string; state: PrState; title: string; detail: string; label: string };
 
 /**
  * The board's pull requests menu (PR-MENU-SPEC §2): the PRs of the cards in the projects the board shows, in three
@@ -116,8 +116,7 @@ export function PrMenu({
         url: r.url,
         state: r.state,
         title,
-        detail: prRowDetail(r, { card: cardTitle, lane: card ? laneName(project, card.status) : "", project: several ? project?.title : undefined }),
-        mine: isOwnPr(r),
+        detail: prRowSubtext(r, { card: cardTitle, lane: card ? laneName(project, card.status) : "", project: several ? project?.title : undefined, state: word }),
         label: r.mine === true
           ? word
             ? t("Open card {card}: pull request {number} · {state} · your PR", { card: cardTitle, number: r.number, state: word })
@@ -260,15 +259,14 @@ const PrRow = memo(function PrRow({ row, onClose, onOpenCard, onToggle, disabled
   return (
     <Row
       title={row.title}
-      titleHint={row.title}
+      titleLines={2}
+      detailLeading={cue ? <Icon name={cue.icon} size={14} color={cueColor} /> : undefined}
       detail={row.detail}
       detailLines={touch ? 3 : 1}
       label={row.label}
       testID={`pr-row-${row.taskId}`}
       trailing={
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
-          {row.mine && <HoverMark icon="User" color={colors.foregroundMuted} label={t("Your PR")} />}
-          {cue && <HoverMark icon={cue.icon} color={cueColor} label={t(cue.word)} />}
           <IconButton
             icon={row.hidden ? "Eye" : "EyeOff"}
             label={row.hidden ? t("Show in list again") : t("Hide from this list")}
@@ -294,32 +292,3 @@ const PrRow = memo(function PrRow({ row, onClose, onOpenCard, onToggle, disabled
     />
   );
 });
-
-/**
- * A small icon with a word (the person icon on the user's own PRs, D19; the state icon, D26). Touch relies on the
- * accessibility label; on web a hover shows the same words in a small label placed over the row's edge, so the row never shifts.
- */
-function HoverMark({ icon: name, color, label }: { icon: string; color: string; label: string }) {
-  const [hover, setHover] = useState(false);
-  const icon = <Icon name={name} size={14} color={color} />;
-  // On touch a plain View, so a tap on the icon still opens the row's card; only web hovers.
-  if (touch) return <View accessible accessibilityRole="image" accessibilityLabel={label}>{icon}</View>;
-  return (
-    <Pressable
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={label}
-      focusable={false}
-      style={noFocusRing}
-      onHoverIn={() => setHover(true)}
-      onHoverOut={() => setHover(false)}
-    >
-      {icon}
-      {hover && (
-        <View pointerEvents="none" style={{ position: "absolute", right: 0, bottom: 18 }}>
-          <Label muted size={font.sm} selectable={false} lines={1}>{label}</Label>
-        </View>
-      )}
-    </Pressable>
-  );
-}
