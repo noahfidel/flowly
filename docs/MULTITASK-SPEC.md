@@ -64,6 +64,7 @@ When creating a card with New isolated worktree selected, New branch can be left
 - The slug takes the English letters and digits of the title, lowercases them, replaces everything that is not alphanumeric with `-`, up to 40 characters; when the title has no usable English, it uses `task`.
 - The hash comes from the operationId of this creation; when the same creation is retried, the branch name and idempotency key stay the same, so no extra worktree is created.
 - When the user fills in a branch name, it is used as given.
+- With a Linear issue attached (From…, or Start card from the Linear board), the New branch field is prefilled with the issue's Linear branch and its placeholder reads "Leave empty to use the Linear branch". Attaching fills the field and removing the issue clears it, but only while the user has not typed their own value; the user can edit or clear it. Empty means "no branch given": the Linear name when an issue is attached, else the generated name (START-CARD-SPEC §6, ruling, Noah 2026-11-30).
 
 ## Addendum: start the first agent together with a new task (2026-10-15)
 

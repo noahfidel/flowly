@@ -35,7 +35,7 @@ Same callers as the plan tools (card sessions, board sessions, the dispatcher wi
 
 ## 5. Branch naming
 
-The branch is chosen when `flowly_start_card` makes the card's worktree. A card created with `linear` before it starts gets the Linear branch name. Linking **after** the card started changes nothing about its workspace or branch; the link applies to a worktree made later (a Start again after a switch). No tool renames a branch.
+The branch is chosen when `flowly_start_card` makes the card's worktree. A card created with `linear` before it starts gets the Linear branch name; one created with `linear` and `workspace: "worktree"` gets it at creation (START-CARD-SPEC §6, ruling, Noah 2026-11-30). Linking **after** the card started changes nothing about its workspace or branch; the link applies to a worktree made later (a Start again after a switch). No tool renames a branch.
 
 ## 6. Not in scope
 
@@ -43,6 +43,7 @@ A migration (cards that already have the input need none). A backfill that links
 
 ## 7. Acceptance
 
+- A card is created with `linear` and `workspace: "worktree"` and its worktree branches as the Linear branch.
 - A card is created with `linear`, linked and cleared afterwards, and get/list show it; list finds it by key.
 - An unreadable key is refused with nothing created or saved.
 - A card created with `linear` before start gets the Linear branch name; linking after start renames nothing.

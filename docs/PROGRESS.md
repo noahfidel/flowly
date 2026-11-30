@@ -1,5 +1,14 @@
 # Implementation progress
 
+## New branch defaults to the Linear issue's branch (branch `kanban/new-card-form-default-new-branch-to-the-3e9f2d`) — 2026-11-30
+
+- Rulings (Noah, 2026-11-30): an empty New branch field means no branch given, so a Linear issue among the card's inputs gives its Linear branch; an existing branch follows `flowly_start_card`'s rules (free local: checkout; only on origin: track and checkout; checked out elsewhere: generated name), and a typed name that already exists locally is refused before anything is made.
+- Server: `BoardService.createTask` worktree creation decides the branch as a start does (`linearBranchSource`, shared with `server/start-card.ts`), `flowly_create_card` with `linear` + `workspace: "worktree"` passes the issue's branch, and a retry after a failed card write reuses its in-memory decision.
+- Client: `client/branch-default.ts` (`linearBranchDefault`, `nextBranchValue`); the New task form prefills New branch with the attached issue's branch and follows attach/remove only while untouched; new placeholder string in all 9 catalogs.
+- Specs: START-CARD §4.1, §6, §7, §9; LINEAR-LINK §5, §7; MULTITASK addendum; QUICK-TASK §9.
+- Onboarding: no tip or tour change (a small default change). Telemetry: no field.
+- Tests: `client/branch-default.test.ts`, `server/service.test.ts`, `server/agent-cards.test.ts`. `npm run typecheck` exit 0; `npm test -- --maxWorkers=3` exit 0 (253 files passed, 1 skipped; 3399 tests passed, 7 skipped).
+
 ## Dispatcher reads Linear issues (branch `kanban/give-the-dispatcher-read-only-access-to-99e571`) — 2026-11-30
 
 - Rulings (Noah, 2026-11-30): scope = everything the Flowly Linear connection reads (the board's `linearScope` does not limit it); comments = latest 20 through the connector's markdown. Relations out of scope (DISPATCHER-SPEC §5.12).
