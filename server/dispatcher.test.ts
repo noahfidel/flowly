@@ -3273,3 +3273,53 @@ test("a listing that fails after a start keeps the new dispatcher and leaves the
   expect(liveIds(x, G)).toEqual(["rogue", agentId].sort());
   expect((await readRaw(x)).groups[G]).not.toHaveProperty("pendingArchive");
 });
+
+// A revived earlier session (Paseo un-archives any session it is sent a prompt; DISPATCHER-SPEC §3, §9.4).
+async function revivedEarlier() {
+  const x = await leakedDispatchers();
+  x.hidden.delete("stale");
+  const clock = { now: Date.parse("2026-11-30T00:00:00.000Z") };
+  const hub = clockedHub(x, clock);
+  const ofG = { "flowly-dispatcher": "1", "flowly-dispatcher-group": G };
+  const set = (id: string, patch: Partial<Agent>) => x.agents.set(id, { ...x.agents.get(id)!, ...patch });
+  // "older" is idle and clear; "ancient" (global list) is idle and asking; "gone" revived and running.
+  set("older", { status: "idle", pendingPermissions: [] });
+  set("ancient", { status: "idle", pendingPermissions: [{ id: "p1" }, { id: "p2" }] });
+  x.agents.set("gone", { id: "gone", workspaceId: "dw-0", status: "running", archivedAt: null, labels: ofG });
+  // Not recorded, and another group's earlier session: both ask, neither is touched or reported.
+  set("rogue", { pendingPermissions: [{ id: "r" }] });
+  set("h-old", { pendingPermissions: [{ id: "h" }] });
+  const status = async () => {
+    const out = await hub.status(x.paseo, G);
+    await vi.waitFor(() => expect(hub["retrying"].size).toBe(0));
+    return out;
+  };
+  return { x, clock, hub, set, status };
+}
+
+test("a status read archives an idle earlier session with nothing open even with no pendingArchive, and keeps asking and running ones", async () => {
+  const { x, status } = await revivedEarlier();
+  await status();
+  expect(x.archived).toEqual(["agent:older"]);
+  // The asking and the running ones stay live and pending; unrecorded and other groups' sessions are untouched.
+  expect((await readRaw(x)).groups[G].pendingArchive?.sort()).toEqual(["ancient", "gone"]);
+  expect(x.agents.get("rogue")!.archivedAt).toBeNull();
+  expect(x.agents.get("h-old")!.archivedAt).toBeNull();
+  expect(await status()).toMatchObject({ earlierWaiting: [{ agentId: "ancient", count: 2 }] });
+});
+
+test("the earlier session that waits is archived by the first sweep after its request ends, and the report goes", async () => {
+  const { x, clock, set, status } = await revivedEarlier();
+  await status();
+  // Within the minute nothing is listed again.
+  const lists = x.lists.length;
+  await status();
+  expect(x.lists.length).toBe(lists);
+  set("ancient", { pendingPermissions: [] });
+  set("gone", { status: "idle" });
+  clock.now += PENDING_ARCHIVE_RETRY_MS;
+  await status();
+  expect(x.archived.sort()).toEqual(["agent:ancient", "agent:gone", "agent:older"]);
+  expect(await status()).not.toHaveProperty("earlierWaiting");
+  expect((await readRaw(x)).groups[G]).not.toHaveProperty("pendingArchive");
+});

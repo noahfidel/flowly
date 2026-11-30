@@ -371,6 +371,13 @@ export const DispatcherPanel = memo(function DispatcherPanel({ visible, compact 
             {!!startError && <Notice>{startError}</Notice>}
           </View>
         )}
+        {/* A revived earlier session of this group waits on a request the chat cannot show; the user answers it in that session (§3, §9.4). */}
+        {status.data?.earlierWaiting?.map((w) => (
+          <View key={w.agentId} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+            <Notice tone="warning">{t("An earlier dispatcher session is waiting on you")}</Notice>
+            {!!onOpenInPaseo && <Button icon="ArrowUpRight" onPress={() => onOpenInPaseo(w.agentId)}>{t("Open session")}</Button>}
+          </View>
+        ))}
         {confirmReplace && <ReplaceDialog pending={starting} onClose={() => setConfirmReplace(false)} onConfirm={() => void replace()} />}
         {up && agentId ? (
           <>

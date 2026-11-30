@@ -14,6 +14,8 @@ export type ChatAgent = {
   labels?: Readonly<Record<string, string>> | null;
   /** Paseo's hidden system agents (e.g. commit/PR message runs). */
   internal?: boolean;
+  status?: string;
+  pendingPermissions?: readonly unknown[] | null;
 };
 export type ChatBinding = { agentId: string; taskId: string };
 export type ChatTask = { id: string; workspaceId: string; archivedAt: string | null };

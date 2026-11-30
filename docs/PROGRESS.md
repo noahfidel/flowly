@@ -4,6 +4,9 @@
 
 - Cause: Paseo un-archives any session it is sent a prompt, so a card session that messaged a Tooling-group earlier dispatcher by its old id revived it, and it raised a permission prompt. Flowly swept earlier sessions only at a start or replace (or while `pendingArchive` was set), so it stayed live, counted by the badge and the walk (`dispatcherWaits`), and the chat showed only the current session.
 - Ruling (Noah, 2026-11-30): option A (DISPATCHER-SPEC §3, §9.4). The sweep never archives an earlier session that is running or has a request open and archives it once idle or closed with nothing open; `dispatcher.status` runs it at most once a minute while the group has recorded earlier sessions and returns `earlierWaiting`; the chat shows the row "An earlier dispatcher session is waiting on you" with **Open session**. No in-chat answering; `dispatcherWaits` unchanged.
+- Code: `sweepGroup`, `status()` and `retryPendingArchives` in `server/dispatcher.ts` (a clear sweep re-arms the one-minute look; only failed archives double it), `earlierWaiting` in `dispatcherStatusSchema`, the row in `client/dispatcher-panel.tsx` (reuses `onOpenInPaseo`), 2 strings in all 9 catalogs. Onboarding, telemetry, What's new: none.
+- Tests: 2 cases in `server/dispatcher.test.ts` (idle archived by a status read with no `pendingArchive`; asking and running kept, reported, unrecorded and other-group sessions untouched, archived after the request ends and the minute passes). `npm run typecheck` exit 0; `npm test -- --maxWorkers=3` exit 0 (252 files passed, 1 skipped; 3388 tests passed, 7 skipped).
+- Not run: the installed plugin, so the row and Open session are unverified in a running Flowly.
 
 ## Calmer board card (branch `kanban/declutter-the-board-card-less-crowded-le-3f7e15`) — 2026-11-30
 

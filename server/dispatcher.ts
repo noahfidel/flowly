@@ -35,6 +35,7 @@ import type { OutgoingImage } from "../shared/composer";
 import { createDirectoryWorkspace } from "./background-workspace";
 import { contractRelayTargets, relayCharterVersion, relayEchoMs, relayLine, relayedIdLimit, rememberRelays } from "../shared/dispatcher-relay";
 import { isSummarizer } from "../shared/summary";
+import { pendingRequests } from "../shared/permission-question";
 import { liveAgents } from "./card-chats";
 import { logFailure } from "./error-report";
 import { EventBus, NoteBatcher, isStop, newsDropped, type BusFact } from "./event-bus";
@@ -710,10 +711,12 @@ export class Dispatcher {
    * read on the board again (a restore brought it back) leaves the set (`boardGroup`).
    */
   private readonly forgotten = new Set<string>();
-  /** Per group with ids pending after its last sweep: the earliest status-read retry and the current interval (§3). */
+  /** Per group after its last sweep: the earliest status-read look and the failure interval (0 when nothing failed; §3). */
   private readonly archiveRetries = new Map<string, { at: number; interval: number }>();
   /** Groups with a status-read retry queued now, so polls do not pile up retries. */
   private readonly retrying = new Set<string>();
+  /** Per group: its recorded earlier sessions the last sweep saw live with requests open (§3, §9.4). */
+  private readonly earlierWaiting = new Map<string, { agentId: string; count: number }[]>();
   /** The last error message logged per `<group> <session>` archive, so a repeated failure is logged once. */
   private readonly archiveErrors = new Map<string, string>();
   private disposed = false;
@@ -837,12 +840,14 @@ export class Dispatcher {
     // Its charter is fixed at create too: say so when this build's is newer (§3).
     const outdated = live && oldCharter(entry);
     // A read is the chance to retry the archive of earlier sessions a start left live (§3), at most once a minute.
-    if (entry.pendingArchive?.length && !this.disposed)
+    // So is any recorded earlier session: Paseo revives one that is sent a prompt, and it may then wait on the user (§3, §9.4).
+    if (!this.disposed && (entry.pendingArchive?.length || this.earlierIds(await this.record(), groupId).size))
       void this.retryPendingArchives(paseo, groupId).catch((e) => logFailure("Flowly dispatcher pending archives not retried:", e, groupId));
     // A read that sees it idle is a chance to deliver what is held (§7).
     const group = this.perGroup.get(groupId);
     if (state === "idle" && group?.held.size && !this.disposed) group.kick(paseo);
-    return { state, agentId, ...(newTools ? { newTools: true as const } : {}), ...(outdated ? { oldCharter: true as const } : {}), ...(unguarded ? { unguarded: true as const } : {}) };
+    const waiting = this.earlierWaiting.get(groupId);
+    return { state, agentId, ...(waiting?.length ? { earlierWaiting: waiting } : {}), ...(newTools ? { newTools: true as const } : {}), ...(outdated ? { oldCharter: true as const } : {}), ...(unguarded ? { unguarded: true as const } : {}) };
   }
 
   /** Starts a group's dispatcher session; one at a time for all groups, refused unless its stored one is dead (§0, §3). */
@@ -1024,7 +1029,9 @@ export class Dispatcher {
     this.retrying.add(groupId);
     return this.queued(async () => {
       try {
-        if (this.disposed || !(await this.record()).groups[groupId]?.pendingArchive?.length) return;
+        if (this.disposed) return;
+        const record = await this.record();
+        if (!record.groups[groupId]?.pendingArchive?.length && !this.earlierIds(record, groupId).size) return;
         await this.sweepGroup(paseo, groupId).catch((e: unknown) => {
           this.swept(groupId, true);
           throw e;
@@ -1035,19 +1042,31 @@ export class Dispatcher {
     });
   }
 
-  /** After a sweep: ids left pending double the group's retry interval (capped); none resets it. */
+  /** The group's recorded earlier sessions: its earlier and pending ids and the global ones, never any group's current session. */
+  private earlierIds(record: DispatcherRecord, groupId: string): Set<string> {
+    const entry = record.groups[groupId];
+    if (!entry) return new Set();
+    const current = new Set([...Object.values(record.groups), ...(record.unassigned ? [record.unassigned] : [])].flatMap((e) => (e.agentId ? [e.agentId] : [])));
+    return new Set([...(entry.previousAgentIds ?? []), ...(entry.pendingArchive ?? []), ...(record.previousAgentIds ?? [])].filter((id) => !current.has(id)));
+  }
+
+  /**
+   * After a sweep: ids whose archive failed double the group's retry interval (capped); otherwise the next look is one
+   * minute away (`PENDING_ARCHIVE_RETRY_MS`), which also bounds how often a status read lists the agents.
+   */
   private swept(groupId: string, pending: boolean) {
     if (!pending) {
-      this.archiveRetries.delete(groupId);
+      this.archiveRetries.set(groupId, { at: this.now() + PENDING_ARCHIVE_RETRY_MS, interval: 0 });
       return;
     }
     const last = this.archiveRetries.get(groupId);
-    const interval = last ? Math.min(last.interval * 2, PENDING_ARCHIVE_RETRY_MAX_MS) : PENDING_ARCHIVE_RETRY_MS;
+    const interval = last?.interval ? Math.min(last.interval * 2, PENDING_ARCHIVE_RETRY_MAX_MS) : PENDING_ARCHIVE_RETRY_MS;
     this.archiveRetries.set(groupId, { at: this.now() + interval, interval });
   }
 
   /**
-   * One live dispatcher per group (§3): archives every session Paseo lists live (background workspaces included) that
+   * One live dispatcher per group (§3): archives every idle or closed session with no request open (never one running or
+   * waiting on the user: it stays pending) that Paseo lists live (background workspaces included) that
    * is one of this group's earlier recorded dispatcher sessions (its earlier or pending ids, or the record's global
    * ones), carries the dispatcher labels of this group, and is no group's current session. Never an unrecorded
    * session, a card's, another group's or a workspace. Archives that fail are logged and kept in the entry's
@@ -1058,9 +1077,9 @@ export class Dispatcher {
     const record = await this.record();
     const entry = record.groups[groupId];
     if (!entry) return;
-    const current = new Set([...Object.values(record.groups), ...(record.unassigned ? [record.unassigned] : [])].flatMap((e) => (e.agentId ? [e.agentId] : [])));
-    const recorded = new Set([...(entry.previousAgentIds ?? []), ...(entry.pendingArchive ?? []), ...(record.previousAgentIds ?? [])].filter((id) => !current.has(id)));
+    const recorded = this.earlierIds(record, groupId);
     if (!recorded.size) {
+      this.earlierWaiting.delete(groupId);
       this.swept(groupId, false);
       return this.savePending(groupId, []);
     }
@@ -1077,12 +1096,21 @@ export class Dispatcher {
       return this.savePending(groupId, [...kept, ...(room ? added.slice(-room) : [])]);
     }
     const failed: string[] = [];
+    const waiting: { agentId: string; count: number }[] = [];
+    const held: string[] = [];
     for (const agent of live) {
       if (!recorded.has(agent.id) || agent.archivedAt) continue;
       const ref = paseo.agents.ref(agent.id);
       // The listing carries labels; should one come without them, read the agent itself.
       const labels = agent.labels ?? (await ref.refresh().catch(() => null))?.agent?.labels;
       if (labels?.["flowly-dispatcher"] !== "1" || labels["flowly-dispatcher-group"] !== groupId) continue;
+      // Never while it runs or a request is open: the user may be answering it (§3, §9.4).
+      const count = pendingRequests(agent).length;
+      if (agent.status === "running" || agent.status === "initializing" || count > 0) {
+        held.push(agent.id);
+        if (count > 0) waiting.push({ agentId: agent.id, count });
+        continue;
+      }
       const key = `${groupId} ${agent.id}`;
       try {
         await ref.archive();
@@ -1096,8 +1124,10 @@ export class Dispatcher {
       }
     }
     for (const key of this.archiveErrors.keys()) if (key.startsWith(`${groupId} `) && !failed.includes(key.slice(groupId.length + 1))) this.archiveErrors.delete(key);
+    if (waiting.length) this.earlierWaiting.set(groupId, waiting);
+    else this.earlierWaiting.delete(groupId);
     this.swept(groupId, failed.length > 0);
-    await this.savePending(groupId, failed);
+    await this.savePending(groupId, [...failed, ...held]);
   }
 
   /** Writes the group's `pendingArchive` as `ids` (never its current session; none removes the field), unless unchanged. */

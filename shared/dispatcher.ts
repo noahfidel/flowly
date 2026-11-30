@@ -481,6 +481,8 @@ export const dispatcherStatusSchema = z.strictObject({
   oldCharter: z.literal(true).optional(),
   /** The live dispatcher was started without this build's guard, or on a provider that cannot withhold the routes to a card's asks (§3). */
   unguarded: z.literal(true).optional(),
+  /** Earlier dispatcher sessions of the group that Paseo revived and that wait on a request (§3, §9.4); absent when none. */
+  earlierWaiting: z.array(z.strictObject({ agentId: z.string(), count: z.number().int().positive() })).optional(),
 });
 export type DispatcherStatus = z.infer<typeof dispatcherStatusSchema>;
 /** The board group whose dispatcher an RPC acts on (DISPATCHER-SPEC §0: one dispatcher per group). */
