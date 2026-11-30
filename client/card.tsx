@@ -282,9 +282,10 @@ export function TaskCard({
     legacy,
     review: review ?? null,
     sessionsShown: display.sessions,
+    snoozed: attentionSnoozed,
   });
   // The hover row (CARD-DISPLAY-SPEC §2.2): desktop only, while the card is pointed at, focused or selected.
-  const factProps: CardFactsProps = { task, workspace, umbrella, workpad, ideas, sessions: footer.sessions, lastKnown: footer.lastKnown, attentionSnoozed, display };
+  const factProps: CardFactsProps = { task, workspace, umbrella, workpad, ideas, sessions: footer.sessions, display };
   const factsOpen = (details || (!touch && (hovered || focused || selected))) && cardHasFacts(factProps);
   const facts = <CardFacts {...factProps} />;
   const showProgress = lines.progress && !!progress;
@@ -643,6 +644,10 @@ function footerText(item: CardFooterItem, review: Review | null): string {
       return t("Loading…");
     case "state-unavailable":
       return t("Session state unavailable");
+    case "last-known":
+      return t("Last known");
+    case "snoozed":
+      return t("Snoozed");
   }
 }
 
@@ -653,18 +658,20 @@ const footerIcons: Partial<Record<CardFooterItem["kind"], string>> = {
   waiting: "Hourglass",
   loading: "Loader",
   "state-unavailable": "CircleHelp",
+  "last-known": "Clock",
+  snoozed: "BellOff",
 };
 
 /** Session states shown with a still dot; the running edge is the card's motion (MOTION-SPEC, running state). */
 const dotKinds = new Set<CardFooterItem["kind"]>(["errors", "running", "starting", "subagents", "unread"]);
 
 /**
- * One row (CARD-DISPLAY-SPEC §2.1): what asks the user to act, then at most one thing that is happening, and the
- * ticket key at the end.
+ * One row (CARD-DISPLAY-SPEC §2.1): what asks the user to act, then at most one thing that is happening, Last known
+ * and Snoozed, and the ticket key at the end.
  */
 function CardFooterRow({ footer, review, externalKey, externalFamily }: { footer: CardFooter; review: Review | null; externalKey: string; externalFamily?: ConnectorFamily }) {
   const { colors } = useTheme();
-  const items = footer.activity ? [...footer.attention, footer.activity] : footer.attention;
+  const items = [...footer.attention, ...(footer.activity ? [footer.activity] : []), ...footer.after];
   if (!items.length && !externalKey) return null;
   const tone = (item: CardFooterItem) => (item.tone === "needsYou" ? stateColors(colors).needsYou : item.tone === "danger" ? stateColors(colors).error : undefined);
   return (
@@ -699,12 +706,10 @@ type CardFactsProps = {
   workpad: WorkpadSignal | null;
   ideas: number;
   sessions: number;
-  lastKnown: boolean;
-  attentionSnoozed: boolean;
   display: CardDisplay;
 };
 
-function factsOf({ task, workspace, umbrella, workpad, ideas, sessions, lastKnown, attentionSnoozed, display }: CardFactsProps) {
+function factsOf({ task, workspace, umbrella, workpad, ideas, sessions, display }: CardFactsProps) {
   return {
     place: display.workspace ? workspace : null,
     type: display.type ? task.type : undefined,
@@ -713,14 +718,12 @@ function factsOf({ task, workspace, umbrella, workpad, ideas, sessions, lastKnow
     checks: display.workpad && workpad ? workpadText(workpad) : "",
     ideas: display.ideas ? ideas : 0,
     sessions,
-    lastKnown,
-    snoozed: attentionSnoozed,
   };
 }
 
 function cardHasFacts(props: CardFactsProps) {
   const f = factsOf(props);
-  return !!(f.place || f.type || f.umbrellaText || f.tags.length || f.checks || f.ideas || f.sessions || f.lastKnown || f.snoozed);
+  return !!(f.place || f.type || f.umbrellaText || f.tags.length || f.checks || f.ideas || f.sessions);
 }
 
 /**
@@ -743,8 +746,6 @@ function CardFacts(props: CardFactsProps) {
       {!!f.checks && <Fact icon={<Icon name="ListChecks" size={12} color={muted} />} text={f.checks} />}
       {!!f.ideas && <Fact icon={<Icon name="Lightbulb" size={12} color={muted} />} text={`${f.ideas}`} />}
       {!!f.sessions && <Fact icon={<Icon name="MessageSquare" size={12} color={muted} />} text={`${f.sessions}`} />}
-      {f.snoozed && <Fact icon={<Icon name="BellOff" size={12} color={muted} />} text={t("Snoozed")} />}
-      {f.lastKnown && <Fact icon={<Icon name="Clock" size={12} color={muted} />} text={t("Last known")} />}
     </View>
   );
 }

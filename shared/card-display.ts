@@ -103,7 +103,9 @@ export type CardFooterItem =
   | { kind: "subagents"; tone: CardTone; count: number }
   | { kind: "unread"; tone: CardTone; count: number }
   | { kind: "loading"; tone: CardTone }
-  | { kind: "state-unavailable"; tone: CardTone };
+  | { kind: "state-unavailable"; tone: CardTone }
+  | { kind: "last-known"; tone: CardTone }
+  | { kind: "snoozed"; tone: CardTone };
 
 export type CardFooterInput = Omit<CardSessions, "summary"> & {
   /** Open agent questions on the card. */
@@ -118,6 +120,8 @@ export type CardFooterInput = Omit<CardSessions, "summary"> & {
   review: { state: string } | null;
   /** The Session activity switch. */
   sessionsShown: boolean;
+  /** Snoozed in either Attention list (ATTENTION-DISMISS-SPEC §3.3). */
+  snoozed: boolean;
 };
 
 export type CardFooter = {
@@ -125,9 +129,10 @@ export type CardFooter = {
   attention: CardFooterItem[];
   /** At most one: review result, running, unread, Loading… (CARD-DISPLAY-SPEC §2.1). */
   activity: CardFooterItem | null;
-  /** For the hover row: how many sessions (0 shows nothing) and whether the state is only last known. */
+  /** After the activity item, muted: Last known, then Snoozed (§2.1). */
+  after: CardFooterItem[];
+  /** For the hover row: how many sessions (0 shows nothing). */
   sessions: number;
-  lastKnown: boolean;
 };
 
 /** The card's footer and the session facts of its hover row (CARD-DISPLAY-SPEC §2.1, §2.2). */
@@ -166,10 +171,8 @@ export function cardFooter(c: CardFooterInput): CardFooter {
     return null;
   })();
 
-  return {
-    attention,
-    activity,
-    sessions: sessions && known ? (live ? live.total : c.sessions) : 0,
-    lastKnown: !!(sessions && live && c.summaryState === "stale"),
-  };
+  const after: CardFooterItem[] = [];
+  if (sessions && live && c.summaryState === "stale") after.push({ kind: "last-known", tone: "muted" });
+  if (c.snoozed) after.push({ kind: "snoozed", tone: "muted" });
+  return { attention, activity, after, sessions: sessions && known ? (live ? live.total : c.sessions) : 0 };
 }

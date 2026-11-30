@@ -46,7 +46,7 @@ const quiet = { questions: 0, permissions: 0, errors: 0, running: 0, starting: 0
 function footer(over: Partial<CardFooterInput> = {}) {
   return cardFooter({
     questions: 0, available: true, wrapped: false, summaryState: "ready", summary: quiet, running: 0, subagents: 0, sessions: 1,
-    waiting: 0, archived: false, legacy: false, review: null, sessionsShown: true, ...over,
+    waiting: 0, archived: false, legacy: false, review: null, sessionsShown: true, snoozed: false, ...over,
   });
 }
 const kinds = (f: ReturnType<typeof cardFooter>) => f.attention.map((item) => item.kind);
@@ -63,8 +63,9 @@ test("questions and approvals merge into one Needs you; errors stay a separate d
 });
 
 test("attention items keep their order and survive every switch off (§2.1, §3)", () => {
-  const all = footer({ questions: 1, available: false, waiting: 2, archived: true, legacy: true, sessionsShown: false });
+  const all = footer({ questions: 1, available: false, waiting: 2, archived: true, legacy: true, sessionsShown: false, snoozed: true });
   expect(kinds(all)).toEqual(["needs-you", "workspace-unavailable", "waiting", "archived", "legacy"]);
+  expect(all.after).toEqual([{ kind: "snoozed", tone: "muted" }]);
   expect(all.attention.filter((item) => item.kind !== "needs-you").every((item) => item.tone === "muted")).toBe(true);
   expect(kinds(footer({ available: false, wrapped: true, sessionsShown: false }))).toEqual(["wrapped"]);
   expect(footer({ summary: { ...quiet, errors: 1, permissions: 1 }, sessionsShown: false }).attention.map((item) => item.kind)).toEqual(["needs-you", "errors"]);
@@ -100,8 +101,15 @@ test("unread is not shown while Needs you shows", () => {
 test("the Session activity switch hides running, unread, Loading and the hover row's count", () => {
   const off = footer({ summary: { ...quiet, running: 1, unread: 1, total: 2 }, summaryState: "stale", sessionsShown: false });
   expect(off.activity).toBeNull();
-  expect(off).toMatchObject({ sessions: 0, lastKnown: false });
-  expect(footer({ summary: { ...quiet, total: 2 }, summaryState: "stale" })).toMatchObject({ sessions: 2, lastKnown: true });
+  expect(off).toMatchObject({ sessions: 0, after: [] });
+  expect(footer({ summary: { ...quiet, total: 2 }, summaryState: "stale" })).toMatchObject({ sessions: 2, after: [{ kind: "last-known", tone: "muted" }] });
   expect(footer({ summary: undefined, sessions: 3 }).sessions).toBe(3);
   expect(footer({ available: false }).sessions).toBe(0);
+});
+
+test("Last known and Snoozed stay on the card face after the activity item (§2.1)", () => {
+  const f = footer({ summary: { ...quiet, running: 1 }, summaryState: "stale", snoozed: true });
+  expect(f.activity?.kind).toBe("running");
+  expect(f.after.map((item) => item.kind)).toEqual(["last-known", "snoozed"]);
+  expect(footer({ summaryState: "ready" }).after).toEqual([]);
 });
