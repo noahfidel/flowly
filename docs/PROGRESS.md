@@ -1,5 +1,14 @@
 # Implementation progress
 
+## Dispatcher reads Linear issues (branch `kanban/give-the-dispatcher-read-only-access-to-99e571`) — 2026-11-30
+
+- Rulings (Noah, 2026-11-30): scope = everything the Flowly Linear connection reads (the board's `linearScope` does not limit it); comments = latest 20 through the connector's markdown. Relations out of scope (DISPATCHER-SPEC §5.12).
+- Code: `listIssues` (`server/connectors/linear.ts`), `ConnectorService.linearIssues`, `flowly_list_linear_issues` and `flowly_get_linear_issue` (`server/dispatcher-tools.ts`, schemas in `shared/tools.ts`, `connectors` wired in `index.server.ts`), `linearToolError` shared with `flowly_set_linear` (`server/agent-cards.ts`). Both tools preapproved, group-scoped card marker, no write path (every request still goes through `graphql()`'s query-only guard). Charter version 16; `dispatcherGuardVersion` stays 2.
+- Specs: DISPATCHER-SPEC §5 table, §5.12, §6; LINEAR-BOARD-SPEC §3.1; LINEAR-LINK-SPEC §6.
+- Tests: filter shapes and the query-only assertion in `server/connectors/linear-scope.test.ts`; group-scoped marker, `INVALID_INPUT`, error mapping, Agents-off and no-connector cases in `server/dispatcher-tools.test.ts`; charter 16 in `server/dispatcher.test.ts`.
+- i18n, onboarding, What's new, telemetry: none (agent-facing tools only).
+- Not run: a live dispatcher against real Linear (Replace dispatcher needed to pick up the new tools).
+
 ## Earlier dispatcher session waiting on the user (branch `kanban/investigate-you-need-me-notification-wit-375de5`) — 2026-11-30
 
 - Cause: Paseo un-archives any session it is sent a prompt, so a card session that messaged a Tooling-group earlier dispatcher by its old id revived it, and it raised a permission prompt. Flowly swept earlier sessions only at a start or replace (or while `pendingArchive` was set), so it stayed live, counted by the badge and the walk (`dispatcherWaits`), and the chat showed only the current session.

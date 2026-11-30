@@ -39,7 +39,7 @@ The branch is chosen when `flowly_start_card` makes the card's worktree. A card 
 
 ## 6. Not in scope
 
-A migration (cards that already have the input need none). A backfill that links cards whose description or branch name holds exactly one readable key (dry run first, never renaming branches) is a separate, low-priority card. No CLI command; no writes to Linear.
+A migration (cards that already have the input need none). A backfill that links cards whose description or branch name holds exactly one readable key (dry run first, never renaming branches) is a separate, low-priority card. No CLI command; no writes to Linear. Reading the user's issues (not only linking one) is the dispatcher's `flowly_list_linear_issues` and `flowly_get_linear_issue` (DISPATCHER-SPEC §5.12), read-only.
 
 ## 7. Acceptance
 

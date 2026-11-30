@@ -42,6 +42,8 @@ const dispatcherTools = [
   "flowly_get_card",
   "flowly_get_card_activity",
   "flowly_search_cards",
+  "flowly_list_linear_issues",
+  "flowly_get_linear_issue",
   "flowly_create_card",
   "flowly_update_card",
   "flowly_set_linear",
@@ -3355,4 +3357,163 @@ test("flowly_manage_groups names the umbrellas its change split", async () => {
   const next = (await x.store.read()).groups.find((g) => g.id === clients.id)!;
   const plain = await a.call("flowly_manage_groups", { action: "rename", groupId: clients.id, revision: next.revision, name: "Clients 2" });
   expect(plain.structuredContent).not.toHaveProperty("umbrellasLosingMembers");
+});
+
+/** The read-only Linear tools (DISPATCHER-SPEC §5.12). */
+const linearRow = (key: string, extra: object = {}) => ({
+  key,
+  remoteId: `id-${key}`,
+  title: `Title ${key}`,
+  url: `https://linear.app/acme/issue/${key}`,
+  updated: stamp,
+  priority: 2,
+  priorityLabel: "High",
+  stateName: "In Progress",
+  stateType: "started",
+  statePosition: 1,
+  stateId: "s",
+  teamId: "t",
+  assignee: "Ada",
+  teamKey: "ZEN",
+  teamName: "Zen",
+  ...extra,
+});
+async function linearFake(x: Awaited<ReturnType<typeof setup>>, failWith?: unknown) {
+  const { ExternalError } = await import("./connectors/http");
+  const seen: unknown[] = [];
+  const fail = () => {
+    if (failWith === "unavailable") throw new ExternalError("EXTERNAL_UNAVAILABLE", "Linear asked Flowly to wait; try again shortly.");
+    if (failWith === "missing") throw new ExternalError("EXTERNAL_NOT_FOUND", "Not found, or this account can't see it.");
+  };
+  x.server.dispatcherTools.connectors = {
+    linearIssues: async (input: unknown) => {
+      seen.push(input);
+      fail();
+      return { connection: { id: "lin", name: "Acme" }, issues: [linearRow("ZEN-1"), linearRow("ZEN-2"), linearRow("ZEN-3")], truncated: true };
+    },
+    recognizeLinear: async (text: string) => {
+      fail();
+      const key = /ZEN-\d+/.exec(text)?.[0];
+      if (!key) throw new ExternalError("EXTERNAL_INVALID", `"${text}" is not a Linear issue key or link.`);
+      return { external: { connectionId: "lin", provider: "linear" as const, itemType: "issue" as const, key, remoteId: "id" }, url: "u", title: key };
+    },
+    detail: async (ref: { key: string }) => ({
+      summary: { key: ref.key, url: `https://linear.app/acme/issue/${ref.key}`, summary: `Title ${ref.key}`, status: "Todo", assignee: "Ada", priority: "High", container: "ZEN" },
+      markdown: "# body\n\nA comment",
+      truncated: false,
+      stale: false,
+      fingerprint: "f",
+      fetchedAt: stamp,
+    }),
+  } as never;
+  return seen;
+}
+/** A card of the given project that has the Linear issue as an input. */
+async function linearCardIn(x: Awaited<ReturnType<typeof setup>>, id: string, projectId: string, key: string, extra: object = {}) {
+  await x.store.mutate((board) => {
+    const base = board.tasks.find((t) => t.id === "q1")!;
+    board.tasks.push({ ...base, id, projectId, workspaceId: `w-${id}`, operationId: `op-${id}`, title: `Card ${id}`, ...extra });
+    board.artifacts.push({
+      id: `a-${id}`,
+      taskId: id,
+      projectId,
+      role: "input",
+      kind: "url",
+      target: `https://linear.app/acme/issue/${key}`,
+      title: key,
+      note: "",
+      createdBy: "human",
+      createdAt: stamp,
+      updatedAt: stamp,
+      external: { connectionId: "lin", provider: "linear", itemType: "issue", key, remoteId: "id" },
+    } as never);
+  });
+}
+
+test("flowly_list_linear_issues lists through the connector, marks only this group's cards, and refuses an unbounded any (§5.12)", async () => {
+  const x = await setup();
+  const seen = await linearFake(x);
+  const { a, b } = await twoGroups(x);
+  await linearCardIn(x, "lq1", "q", "ZEN-1");
+  await linearCardIn(x, "lr1", "r", "ZEN-2");
+  await linearCardIn(x, "lq3", "q", "ZEN-3", { archivedAt: stamp });
+  const listed = await a.call("flowly_list_linear_issues", {});
+  expect(code(listed)).toBeUndefined();
+  expect(seen[0]).toMatchObject({ assignee: "me", includeFinished: false, limit: 25 });
+  expect(listed.structuredContent).toMatchObject({ truncated: true, connection: { id: "lin", name: "Acme" } });
+  expect(listed.structuredContent.issues[0]).toEqual({
+    key: "ZEN-1",
+    title: "Title ZEN-1",
+    url: "https://linear.app/acme/issue/ZEN-1",
+    state: "In Progress",
+    stateType: "started",
+    priority: "High",
+    assignee: "Ada",
+    team: "ZEN",
+    updated: stamp,
+    card: { projectId: "q", taskId: "lq1", title: "Card lq1" },
+  });
+  // ZEN-2's card is in another group's project, ZEN-3's is archived: neither is shown to this group.
+  expect(listed.structuredContent.issues.map((i: { card: unknown }) => i.card)).toEqual([{ projectId: "q", taskId: "lq1", title: "Card lq1" }, null, null]);
+  const other = await b.call("flowly_list_linear_issues", {});
+  expect(other.structuredContent.issues.map((i: { card: unknown }) => i.card)).toEqual([null, { projectId: "r", taskId: "lr1", title: "Card lr1" }, null]);
+  // assignee any needs a bound; nothing is asked of Linear without one.
+  const before = seen.length;
+  expect(code(await a.call("flowly_list_linear_issues", { assignee: "any" }))).toBe("INVALID_INPUT");
+  expect(seen.length).toBe(before);
+  expect(code(await a.call("flowly_list_linear_issues", { assignee: "any", team: "ZEN", limit: 5 }))).toBeUndefined();
+  expect(seen.at(-1)).toMatchObject({ assignee: "any", team: "ZEN", limit: 5 });
+  expect((await a.call("flowly_list_linear_issues", { limit: 51 })).isError).toBe(true);
+});
+
+test("flowly_get_linear_issue reads one issue by key or link and names this group's card (§5.12)", async () => {
+  const x = await setup();
+  await linearFake(x);
+  const d = await x.connect(x.dispatcherToken);
+  await linearCardIn(x, "lq1", "q", "ZEN-7");
+  const got = await d.call("flowly_get_linear_issue", { issue: "https://linear.app/acme/issue/ZEN-7/slug" });
+  expect(code(got)).toBeUndefined();
+  expect(got.structuredContent).toEqual({
+    key: "ZEN-7",
+    url: "https://linear.app/acme/issue/ZEN-7",
+    title: "Title ZEN-7",
+    state: "Todo",
+    assignee: "Ada",
+    priority: "High",
+    team: "ZEN",
+    markdown: "# body\n\nA comment",
+    truncated: false,
+    stale: false,
+    card: { projectId: "q", taskId: "lq1", title: "Card lq1" },
+  });
+  expect((await d.call("flowly_get_linear_issue", { issue: "ZEN-8" })).structuredContent.card).toBeNull();
+  expect(code(await d.call("flowly_get_linear_issue", { issue: "not an issue" }))).toBe("LINEAR_INVALID");
+});
+
+test("the Linear tools map errors, work with Agents create and edit cards off, and write nothing (§5.12)", async () => {
+  const x = await setup();
+  const d = await x.connect(x.dispatcherToken);
+  x.server.cards.on = async () => false;
+  // No connector in this process.
+  for (const [name, args] of [["flowly_list_linear_issues", {}], ["flowly_get_linear_issue", { issue: "ZEN-1" }]] as const) {
+    const none = await d.call(name, args);
+    expect(code(none), name).toBe("LINEAR_UNAVAILABLE");
+    expect(none.structuredContent.error.retryable).toBe(true);
+  }
+  const before = JSON.stringify(await x.store.read());
+  await linearFake(x, "unavailable");
+  for (const [name, args] of [["flowly_list_linear_issues", {}], ["flowly_get_linear_issue", { issue: "ZEN-1" }]] as const) {
+    const down = await d.call(name, args);
+    expect(code(down), name).toBe("LINEAR_UNAVAILABLE");
+    expect(down.structuredContent.error.retryable).toBe(true);
+  }
+  await linearFake(x, "missing");
+  for (const [name, args] of [["flowly_list_linear_issues", {}], ["flowly_get_linear_issue", { issue: "ZEN-1" }]] as const) {
+    const gone = await d.call(name, args);
+    expect(code(gone), name).toBe("LINEAR_INVALID");
+  }
+  await linearFake(x);
+  expect(code(await d.call("flowly_list_linear_issues", {}))).toBeUndefined();
+  expect(code(await d.call("flowly_get_linear_issue", { issue: "ZEN-1" }))).toBeUndefined();
+  expect(JSON.stringify(await x.store.read())).toBe(before);
 });

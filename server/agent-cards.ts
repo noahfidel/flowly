@@ -527,9 +527,7 @@ export class AgentCards {
     try {
       return await this.connectors.recognizeLinear(raw);
     } catch (e) {
-      const text = e instanceof Error ? e.message : String(e);
-      if (e instanceof ExternalError && e.code === "EXTERNAL_UNAVAILABLE") throw new ToolError("LINEAR_UNAVAILABLE", text, true);
-      throw new ToolError("LINEAR_INVALID", text);
+      throw linearToolError(e);
     }
   }
   /**
@@ -810,6 +808,12 @@ export function cardView(board: Board, project: Project, task: Task, linear: Car
   };
 }
 
+/** A Linear read that failed, as the tools report it: LINEAR_UNAVAILABLE (retryable) when Linear can't be reached, else LINEAR_INVALID. */
+export function linearToolError(e: unknown) {
+  const text = e instanceof Error ? e.message : String(e);
+  if (e instanceof ExternalError && e.code === "EXTERNAL_UNAVAILABLE") return new ToolError("LINEAR_UNAVAILABLE", text, true);
+  return new ToolError("LINEAR_INVALID", text);
+}
 type LinearFound = Awaited<ReturnType<ConnectorService["recognizeLinear"]>>;
 const sameIssue = (a: { connectionId: string; key: string } | undefined, b: { connectionId: string; key: string }) => !!a && a.connectionId === b.connectionId && a.key === b.key;
 /** The input artifact of a Linear issue an agent links: the same record a card session's flowly_add_artifact makes. */

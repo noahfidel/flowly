@@ -663,6 +663,7 @@ export default function contribute(host: PluginServerContext) {
   });
   tools.agents.search = search;
   tools.dispatcherTools.search = search;
+  tools.dispatcherTools.connectors = connectors;
   server.handle(rpc.searchQuery, (input) => search.query(input));
   void tools
     .start()

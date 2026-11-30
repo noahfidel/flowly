@@ -18,11 +18,12 @@ Out of scope: writing to Linear (status, comments, assignment, new issues), back
 
 ### 3.1 Scope query (daemon, read-only)
 
-`linearAdapter`'s module exports three read-only functions, used only for connections of family `linear`:
+`linearAdapter`'s module exports read-only functions, used only for connections of family `linear`:
 
 - `listScope(connection, fetch, scope, { since, pageSize = 50, maxPages = 4 })`: one GraphQL document
   `query Scope($filter: IssueFilter, $first: Int, $after: String) { issues(filter: $filter, first: $first, after: $after, orderBy: updatedAt) { nodes { … } pageInfo { hasNextPage endCursor } } }`,
   requested page by page with `after = endCursor` until `hasNextPage` is false or `maxPages` pages were read. `truncated` is true when more pages remained. Duplicate identifiers across pages are dropped. After the pages, the scope's workflow states are read (below) and returned as `states`.
+- `listIssues(connection, fetch, { assignee, teamKey?, stateName?, words?, includeFinished, first })`: the dispatcher's filtered list (DISPATCHER-SPEC §5.12), one page of the same `Scope` document with its own filter (`and` of the parts that are set, as variables only). It goes through the same `graphql()` query-only guard; the board's `linearScope` and `hideFinishedAfterDays` do not apply to it.
 - Filter, sent only as variables: `{ and: [scopePart, recentPart] }`.
   - `scopePart`: "Assigned to me" → `{ assignee: { isMe: { eq: true } } }`; a team → `{ team: { id: { eq: <teamId> } } }`.
   - `recentPart` (only when `since` is set): `{ or: [{ state: { type: { nin: ["completed", "canceled", "duplicate"] } } }, { updatedAt: { gt: <since ISO> } }] }`. Finished issues are limited to those updated in the last N days, N = the board view's `hideFinishedAfterDays` (default 14; 0 = no limit), the same rule Flowly uses for its own Done/Cancelled columns.

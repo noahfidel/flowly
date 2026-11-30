@@ -892,6 +892,52 @@ export const createCardResultSchema = z.object({
 export const setPlanResultSchema = z.object({ plan: cardPlanSchema });
 export const clearPlanResultSchema = z.object({ cleared: z.boolean() });
 export const setLinearResultSchema = z.object({ linear: cardLinearSchema });
+/** flowly_list_linear_issues and flowly_get_linear_issue (DISPATCHER-SPEC §5.12): read-only views of the Flowly Linear connection. */
+export const linearListLimits = { default: 25, max: 50 } as const;
+export const listLinearIssuesInputSchema = z.strictObject({
+  assignee: z.enum(["me", "any"]).default("me").describe('"me" (default): issues assigned to the Linear account Flowly is connected with. "any": every assignee; then team or query is required.'),
+  team: z.string().trim().min(1).max(20).optional().describe("Only this Linear team, by its key (for example ZEN)."),
+  state: z.string().trim().min(1).max(60).optional().describe('Only issues in the workflow state with this name (for example "In Review"), any case.'),
+  query: z.string().trim().min(1).max(200).optional().describe("Words that must all appear in the title."),
+  includeFinished: z.boolean().default(false).describe("Also completed, canceled and duplicate issues (default: open ones only)."),
+  limit: z.number().int().min(1).max(linearListLimits.max).default(linearListLimits.default).describe(`How many issues, newest update first (default ${linearListLimits.default}, at most ${linearListLimits.max}).`),
+  connectionId: z.string().trim().min(1).max(200).optional().describe("A Linear connection of Flowly; omitted, the first one that works."),
+});
+export const getLinearIssueInputSchema = z.strictObject({
+  issue: z.string().trim().min(1).max(artifactLimits.target).describe("A Linear issue key like ZEN-9132 or a linear.app issue URL."),
+});
+const linearIssueCardSchema = z.object({ projectId: z.string(), taskId: z.string(), title: z.string() });
+export const listLinearIssuesResultSchema = z.object({
+  issues: z.array(
+    z.object({
+      key: z.string(),
+      title: z.string(),
+      url: z.string(),
+      state: z.string(),
+      stateType: z.string(),
+      priority: z.string(),
+      assignee: z.string(),
+      team: z.string(),
+      updated: z.string(),
+      card: linearIssueCardSchema.nullable(),
+    }),
+  ),
+  truncated: z.boolean(),
+  connection: z.object({ id: z.string(), name: z.string() }),
+});
+export const getLinearIssueResultSchema = z.object({
+  key: z.string(),
+  url: z.string(),
+  title: z.string(),
+  state: z.string(),
+  assignee: z.string(),
+  priority: z.string(),
+  team: z.string(),
+  markdown: z.string(),
+  truncated: z.boolean(),
+  stale: z.boolean(),
+  card: linearIssueCardSchema.nullable(),
+});
 export const clearLinearResultSchema = z.object({ cleared: z.boolean(), notice: z.string().optional() });
 export const updateCardResultSchema = z.object({ card: cardViewSchema, changed: z.array(z.string()) });
 export type CardView = z.infer<typeof cardViewSchema>;
