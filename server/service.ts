@@ -55,6 +55,8 @@ export type WorktreeBranch = { refName: string; baseRef: string; branchedFrom?: 
  * that checked out an existing branch stores no `baseRef`.
  */
 export type CreateOptions = { linearBranch?: string | null };
+/** A worktree create's branch decision, kept until its card is written. */
+type DecidedWorktree = { asked: string; baseRef: string | undefined; branchName: string; checkout: string | undefined };
 
 /**
  * Branch for a worktree card created without an explicit name. Derived from the
@@ -162,6 +164,11 @@ export class BoardService {
   reservedWorkspace: (workspaceId: string) => boolean | Promise<boolean> = () => false;
   /** Folders that never become a Flowly project: the dispatcher's (DISPATCHER-SPEC §2); set by the plugin entry. */
   reservedRoot: (path: string) => boolean | Promise<boolean> = () => false;
+  /**
+   * The branch each worktree create decided, by operation, until its card is written: a retry after Paseo made the
+   * worktree but the card write failed sends the same request instead of seeing its own branch as taken.
+   */
+  private decidedWorktrees = new Map<string, DecidedWorktree>();
   constructor(readonly store: BoardStore) {}
   private serialize<T>(action: () => Promise<T>) {
     const result = this.provision.then(action);
@@ -519,7 +526,10 @@ export class BoardService {
       const previous = board.tasks.find(
         (t) => t.operationId === input.operationId,
       );
-      if (previous) return previous;
+      if (previous) {
+        this.decidedWorktrees.delete(input.operationId);
+        return previous;
+      }
       const project = board.projects.find((p) => p.id === input.projectId);
       if (!project || project.archivedAt)
         throw new Error("Project is unavailable or archived.");
@@ -582,13 +592,22 @@ export class BoardService {
           input.mode === "worktree"
             ? input.branchName?.trim() || generatedBranchName(input.title, input.operationId)
             : undefined;
+        // What this create asked for; a kept decision is reused only for the same ask (a corrected base decides again).
+        const asked = JSON.stringify([sourcePath, input.title, input.branchName?.trim() || "", input.baseRef, branch?.refName ?? null, options?.linearBranch ?? null]);
+        const kept = input.mode === "worktree" ? this.decidedWorktrees.get(input.operationId) : undefined;
+        const reused = kept?.asked === asked ? kept : undefined;
         baseRef =
-          input.mode === "worktree"
-            ? (branch?.refName ?? (await projectWorktreeBase(sourcePath, project.baseRef, input.baseRef)))
-            : undefined;
+          input.mode !== "worktree"
+            ? undefined
+            : reused
+              ? reused.baseRef
+              : (branch?.refName ?? (await projectWorktreeBase(sourcePath, project.baseRef, input.baseRef)));
         // An existing branch the worktree checks out instead of making one (START-CARD-SPEC §4.1, §6).
         let checkout: string | undefined;
-        if (input.mode === "worktree") {
+        if (reused) {
+          branchName = reused.branchName;
+          checkout = reused.checkout;
+        } else if (input.mode === "worktree") {
           const typed = input.branchName?.trim() || "";
           const linear = await this.linearBranch(externals, options);
           if (linear && (!typed || typed === linear)) {
@@ -624,6 +643,8 @@ export class BoardService {
           )
           .digest("hex")
           .slice(0, 24);
+        // In memory only: a daemon restart between the worktree and the card write decides again (not crash-safe).
+        if (input.mode === "worktree") this.decidedWorktrees.set(input.operationId, { asked, baseRef, branchName: branchName!, checkout });
         const created = await paseo.workspaces.create({
           title: input.title,
           idempotencyKey: `ultra-kanban:${input.operationId}:${intent}`,
@@ -662,7 +683,7 @@ export class BoardService {
       }
       const id = workspaceId!;
       try {
-        return await this.store.mutate((current) => {
+        const written = await this.store.mutate((current) => {
           const duplicate = current.tasks.find(
             (t) => t.operationId === input.operationId,
           );
@@ -754,6 +775,8 @@ export class BoardService {
           }
           return task;
         });
+        this.decidedWorktrees.delete(input.operationId);
+        return written;
       } catch (error) {
         if (error instanceof ToolError)
           throw new ToolError(error.code, `Card was not saved. Workspace ${id} remains available. ${error.message}`);

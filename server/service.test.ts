@@ -460,6 +460,42 @@ test("a typed branch name that already exists, other than the Linear one, is ref
   expect(x.create).not.toHaveBeenCalled();
   expect((await x.store.read()).tasks).toHaveLength(0);
 });
+/** A Paseo create that makes the worktree's branch, then archives the project so the card write fails once. */
+function failsAfterWorktree(x: Awaited<ReturnType<typeof linearSetup>>) {
+  let made = 0;
+  x.create.mockImplementation(async (options: unknown) => {
+    const source = (options as { source: { action: string; branchName?: string } }).source;
+    if (made++ === 0) {
+      if (source.action === "branch-off") await x.run("worktree", "add", "-q", join(x.root, "made"), "-b", source.branchName!);
+      await x.store.mutate((board) => void (board.projects[0].archivedAt = new Date().toISOString()));
+    }
+    return { id: "workspace" };
+  });
+  return async () => x.store.mutate((board) => void (board.projects[0].archivedAt = null));
+}
+test("a retry after the card write failed sends the same worktree request for a typed branch name", async () => {
+  const x = await linearSetup({});
+  const reopen = failsAfterWorktree(x);
+  const input = x.worktree({ branchName: "mine", externals: undefined });
+  await expect(x.service.createTask(input, x.paseo)).rejects.toThrow("Project changed during workspace creation.");
+  await reopen();
+  await x.service.createTask(input, x.paseo);
+  expect(x.create).toHaveBeenCalledTimes(2);
+  expect(x.create.mock.calls[1][0]).toEqual(x.create.mock.calls[0][0]);
+  expect(x.create.mock.calls[1][0]).toMatchObject({ source: { action: "branch-off", branchName: "mine" } });
+});
+test("a retry after the card write failed sends the same worktree request for the Linear branch", async () => {
+  const x = await linearSetup({ "ZEN-1": "noah/zen-1-fix" });
+  const reopen = failsAfterWorktree(x);
+  const input = x.worktree();
+  await expect(x.service.createTask(input, x.paseo)).rejects.toThrow("Project changed during workspace creation.");
+  await reopen();
+  const card = await x.service.createTask(input, x.paseo);
+  expect(x.create).toHaveBeenCalledTimes(2);
+  expect(x.create.mock.calls[1][0]).toEqual(x.create.mock.calls[0][0]);
+  expect(x.create.mock.calls[1][0]).toMatchObject({ source: { action: "branch-off", branchName: "noah/zen-1-fix" } });
+  expect(card.baseRef).toBe("refs/heads/main");
+});
 test("a new card is appended after fractional or reordered positions in its column", async () => {
   const x = await setup();
   let n = 0;
