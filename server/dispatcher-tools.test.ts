@@ -3461,6 +3461,9 @@ test("flowly_list_linear_issues lists through the connector, marks only this gro
   const before = seen.length;
   expect(code(await a.call("flowly_list_linear_issues", { assignee: "any" }))).toBe("INVALID_INPUT");
   expect(seen.length).toBe(before);
+  // A query of control characters has no words: it bounds nothing either.
+  expect(code(await a.call("flowly_list_linear_issues", { assignee: "any", query: "\u0001 \u0002" }))).toBe("INVALID_INPUT");
+  expect(seen.length).toBe(before);
   expect(code(await a.call("flowly_list_linear_issues", { assignee: "any", team: "ZEN", limit: 5 }))).toBeUndefined();
   expect(seen.at(-1)).toMatchObject({ assignee: "any", team: "ZEN", limit: 5 });
   expect((await a.call("flowly_list_linear_issues", { limit: 51 })).isError).toBe(true);
