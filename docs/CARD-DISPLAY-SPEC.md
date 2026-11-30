@@ -1,6 +1,6 @@
 # Card display: calmer layout and user-chosen fields
 
-Status: implemented 2026-10-19. Card: Adjust the task card layout.
+Status: implemented 2026-10-19. Card: Adjust the task card layout. Layout revised 2026-11-30 (§2 ruling). Card: Declutter the board card.
 
 ## 1. Problem
 
@@ -8,17 +8,50 @@ A board card grew one row or pill per feature: ticket key line, title, progress 
 
 ## 2. Layout
 
-Four tiers, top to bottom. Every tier is omitted when empty.
+Ruling 2026-11-30 (Noah): options 1A + 2A. Title first, the card's descriptive facts move to a row that shows on hover, and only what asks the user to act is coloured. Supersedes the earlier meta row above the title.
+
+Top to bottom. Every tier is omitted when empty; tiers are `space[2]` apart.
 
 | Tier | Content | Style |
 | --- | --- | --- |
-| Meta | workspace (Worktree/Local, §8), priority (Urgent/High/Low only), type, ticket key, tags (first two, then `+n`) | one wrapping row of small muted text with icons, no pills or chips; Urgent/High keep their colour |
+| Project | the project name, only on the All projects board (ALL-PROJECTS-SPEC §3) | one small muted line with a folder icon, truncated |
 | Title | task title, up to 3 lines | unchanged |
-| Activity | one line of what the agent did, with its relative time | AI mark when it is the progress summary |
-| Status | what needs the user and what is happening | signals as before |
+| Activity | one line of what the agent did, with its relative time (`activityLines`) | muted; AI mark when it is the progress summary |
+| Hover row | workspace kind (§8), type, umbrella chip, tags (`#a #b +n`), workpad checks, ideas count, session count, Snoozed, Last known | desktop only; one muted line, truncated |
+| Footer | left: attention items, then at most one activity item; right: the ticket key | one row, `space[3]` between items |
 
-- Urgent/High keep the left stripe; it follows the Priority field.
-- Status order: Needs you, waiting on cards, approvals, errors, workspace problems, running, unread, workpad checks, ideas, Archived, Legacy.
+### 2.1 Footer
+
+Attention items, always shown in this order, whatever the switches say:
+
+1. **Needs you**: an open question on the card, or a question or permission in one of its sessions, merged into one signal. Needs-you colour (`stateColors(colors).needsYou`).
+2. **N errors**: sessions in error. Danger colour.
+3. **Wrapped up** or **Workspace unavailable**: the workspace is not in Paseo's live list. Muted.
+4. **Waiting on N**: unresolved blocking cards (CARD-LINKS-SPEC §5.1). Muted.
+5. **Archived**, **Legacy**: muted text, no pills.
+
+Then at most one activity item, muted, the first that applies:
+
+1. The automatic review result (not while it runs: the review strip shows that). Danger colour for Review failed and Sent back; every other result is muted.
+2. Running: `N running`, `N starting`, `N/M running` (count only, no session summary yet) or `N subagents working` (SUBAGENTS-SPEC §10), with a still muted dot. The running edge marquee stays the card's running cue.
+3. `N unread`, not counting sessions with an open question; not shown while Needs you shows.
+4. `Loading…` or `Session state unavailable`.
+
+Items 2–4 follow the *Session activity* switch; item 1 always shows.
+
+Right, aligned to the end: the ticket, issue or PR key with its service's logo (CONNECTORS-SPEC §8.3), when *Ticket or issue* is shown.
+
+### 2.2 Hover row
+
+- Shown only with a pointer (not on touch devices) while the card is hovered, focused or selected.
+- Each item follows its switch (§3): workspace kind, type, umbrella chip (title cut to 20 characters, ` · role` when set; UMBRELLA-SPEC §7), tags (first two, then `+n`), workpad checks (`Acceptance n/m`), ideas (`Lightbulb` + count), session count, *Last known*; *Snoozed* (ATTENTION-DISMISS-SPEC §3.3) always.
+- So that cards in a lane do not jump, the row takes the place of the (last) activity line while it shows. A card with no activity line opens the row with `Collapse` instead.
+- Phones and touch screens have no hover row: these facts are in the card sidebar (header, Tags, Umbrella, Workpad, Ideas, Sessions).
+
+### 2.3 Colour and priority
+
+- Colour on a card only for: Needs you, errors, a failed or sent-back review, the priority stripe, and the selection and flash accents. Everything else is muted.
+- Priority is the left stripe only (Urgent, High), following the *Priority* switch. No priority text on the card; Low and Normal show nothing (the sidebar shows priority).
 - The accessibility label of the card always lists every fact, whatever is hidden. It names the card's lane right after the title (UI-UX-SPEC §2, automation names).
 
 ## 3. Options (Settings → Cards)
@@ -28,12 +61,12 @@ Host-scoped (`board-view` settings), so every board on this device uses them.
 | Option | Values | Default |
 | --- | --- | --- |
 | Activity line (`cardActivity`) | `auto`: progress summary, else latest output · `progress` · `output` · `both` · `none` | `auto` |
-| Workspace, Priority, Type, Ticket, Tags, Session activity, Workpad checks, Ideas, Umbrella (a quiet chip after the type: title cut to 20 characters, ` · role` when set; UMBRELLA-SPEC §7) | shown / hidden (`cardHidden`: list of hidden field ids) | all shown |
+| Workspace, Priority, Type, Ticket, Tags, Session activity, Workpad checks, Ideas, Umbrella | shown / hidden (`cardHidden`: list of hidden field ids) | all shown |
 
-- Session activity covers running, starting, unread, session count, Loading… and Last known. Approvals and errors are always shown.
-- Always shown, not configurable: Needs you, waiting on cards, approvals, errors, Workspace unavailable, Wrapped up, Archived, Legacy. They tell the user to act or explain why the card behaves differently.
+- Ticket controls the footer's key and Priority the stripe. Workspace, Type, Tags, Workpad checks, Ideas and Umbrella control the hover row (§2.2). Session activity controls the footer's running, unread and Loading… items and the hover row's session count and *Last known*.
+- Always shown, not configurable: Needs you (questions and approvals), errors, waiting on cards, Workspace unavailable, Wrapped up, Archived, Legacy, the review result. They tell the user to act or explain why the card behaves differently.
 - `both` restores the earlier two-line behaviour (progress line, then output line).
-- The page shows a live preview card built from sample data with the current options, and a *Reset to defaults* row.
+- The page shows a live preview card built from sample data with the current options, its hover row always open (on phones too), and a *Reset to defaults* row. The Details group says that its fields other than the ticket and priority edge show when pointing at a card.
 - The board's Sort menu ends with *Card display…*, which opens Settings on the Cards page.
 - The same page has a **Card sidebar** group for the open card's section order and which sections start open (DRAWER-SPEC, Section order).
 
@@ -41,7 +74,7 @@ Host-scoped (`board-view` settings), so every board on this device uses them.
 
 - `cardActivity: "auto" | "progress" | "output" | "both" | "none"`, default `auto`.
 - `cardHidden: string[]` (≤ 20, each ≤ 40 chars), default `[]`. Unknown ids are kept and ignored, so a newer client's value never invalidates the whole board-view document on an older one.
-- Pure helpers in `shared/card-display.ts`: `cardDisplay(view)` → per-field visibility; `activityLines(mode, hasProgress, hasOutput)` → which lines show.
+- Pure helpers in `shared/card-display.ts`: `cardDisplay(view)` → per-field visibility; `activityLines(mode, hasProgress, hasOutput)` → which lines show; `cardFooter(input)` → the footer's attention items, its one activity item (each with a tone: needs-you, danger or muted), the session count and *Last known* for the hover row (§2.1, §2.2).
 
 ## 5. Onboarding
 
@@ -49,12 +82,15 @@ New one-time tip `card-display`, shown when the current project has 6 or more ac
 
 ## 6. Acceptance
 
-1. Default card: meta row, title, at most one activity line, status row; no priority/type pills or tag chips.
-2. Each switch hides its field on the board and in the preview immediately; settings persist across reload.
-3. Activity modes behave as in §3; `auto` shows output only when there is no progress summary.
-4. Always-shown signals stay when every switch is off.
-5. Invalid stored values fall back to defaults; older stored documents get the defaults.
-6. All new strings in every catalog; `npm test` passes.
+1. Default card: title first (the project line above it only on All projects), at most one activity line, one footer row; nothing else above the title, no priority text.
+2. Needs you appears once for a question, an approval or both; errors are a separate danger item; unread is not shown while Needs you shows.
+3. The footer shows at most one activity item, ranked review result, running, unread, Loading…; only Needs you, errors and a failed or sent-back review are coloured.
+4. On a desktop board, hovering, focusing or selecting a card shows the hover row in place of the activity line (no height change), or opens it below the title when there is no activity line. Touch devices never show it.
+5. Each switch hides its field on the board and in the preview immediately; settings persist across reload.
+6. Activity modes behave as in §3; `auto` shows output only when there is no progress summary.
+7. Always-shown items stay when every switch is off (`shared/card-display.test.ts`).
+8. Invalid stored values fall back to defaults; older stored documents get the defaults.
+9. All new strings in every catalog, unused ones removed; `npm test` passes.
 
 ## 7. Open workspace button
 
@@ -81,9 +117,9 @@ Acceptance:
 
 Status: implemented 2026-10-29. Card: badge for worktree vs local.
 
-A card's meta row says where it works, so worktree cards and cards that share the project folder can be told apart on the board.
+A card's hover row (§2.2) says where it works, so worktree cards and cards that share the project folder can be told apart on the board.
 
-- **What**: `GitBranch` + *Worktree* when Paseo's `workspaceKind` is `worktree`; `Folder` + *Local* for every other kind (`local_checkout`, `checkout`, `directory`). Same quiet muted text with icon as the other meta items (§2), no pill. First in the row, before priority, type, ticket and tags, so it sits at the same place on every card (user request 2026-10-29).
+- **What**: `GitBranch` + *Worktree* when Paseo's `workspaceKind` is `worktree`; `Folder` + *Local* for every other kind (`local_checkout`, `checkout`, `directory`). Same quiet muted text with icon as the other hover-row items (§2.2), no pill. First in the hover row, so it sits at the same place on every card. Since 2026-11-30 (ruling, §2) it is no longer on the card face; phones see it in the card sidebar.
 - **Background workspaces** (hidden ones, such as PR-review workspaces) are in that list too, flagged `background`: a card bound to one is available and can be opened. The existing-workspace picker in New session leaves them out.
 - **Source**: Paseo's live workspace list. `resources.list` (and `resources.read-changed`) carries each workspace's `kind` (optional, Paseo's raw value); the board maps it per card with `cardWorkspace(kind)` in `shared/card-display.ts`. No new request or poll; a card linked to an existing workspace shows that workspace's real kind. Nothing is stored on the task.
 - **No kind, no badge**: a workspace that is not in the live list (missing, archived, wrapped up) shows nothing here; *Workspace unavailable* / *Wrapped up* still explain it.
@@ -94,8 +130,8 @@ A card's meta row says where it works, so worktree cards and cards that share th
 
 Acceptance:
 
-1. A worktree card shows *Worktree* with a branch icon; a card in the project folder or another local checkout shows *Local* with a folder icon. It is the first item of the meta row.
+1. A worktree card shows *Worktree* with a branch icon; a card in the project folder or another local checkout shows *Local* with a folder icon. It is the first item of the hover row.
 2. A card whose workspace is not in Paseo's live list shows neither.
-3. Hiding *Workspace* in Settings → Cards removes it from the board and the preview; the accessibility label keeps it.
+3. Hiding *Workspace* in Settings → Cards removes it from the hover row and the preview; the accessibility label keeps it.
 4. `cardWorkspace` maps only `worktree` to Worktree, every other kind to Local and a missing kind to nothing (`shared/card-display.test.ts`).
 5. New strings in every catalog; `npm run typecheck` and `npm test` pass.

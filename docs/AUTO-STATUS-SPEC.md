@@ -55,7 +55,7 @@ The top of the card sidebar shows a prompt block for each unanswered question (t
 
 ## 4. UI
 
-- Card signal row: shows "Needs you" (warning) when there is an unanswered question.
+- Card footer: shows "Needs you" (needs-you colour) when there is an unanswered question (CARD-DISPLAY-SPEC §2.1).
 - Attention:
   - A new "question" reason, listed first alongside authorization and error;
   - A silent end is marked "no report" in the reason.

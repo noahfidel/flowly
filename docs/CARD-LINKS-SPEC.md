@@ -112,7 +112,7 @@ Creating a card from an idea (`tasks.create` with `ideaId`) writes one extra `de
 
 ### 5.1 Board card
 
-When there is an unresolved `blocked_by`, the card's bottom signal row shows an `Hourglass` icon plus "Waiting on N" (a narrow card shows only the number); it disappears once all are resolved. Accessibility text "Waiting on N cards: <titles…>". Other links are not shown on the card face (to avoid noise).
+When there is an unresolved `blocked_by`, the card's footer (CARD-DISPLAY-SPEC §2.1) shows an `Hourglass` icon plus "Waiting on N" (a narrow card shows only the number); it disappears once all are resolved. Accessibility text "Waiting on N cards: <titles…>". Other links are not shown on the card face (to avoid noise).
 
 ### 5.2 Sidebar Links block
 

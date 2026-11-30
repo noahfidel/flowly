@@ -147,7 +147,7 @@ In the form, this editor sits below Type, titled Tags.
 
 ### 6.2 Card
 
-The meta row shows tags after the priority/type pills: neutral small-text chips (no icon, prefix `#`), at most 2, with the rest shown as `+N`. With no tags it takes no space. When the card is too narrow only `+N` is shown.
+Tags show in the card's hover row (CARD-DISPLAY-SPEC §2.2; desktop, while the card is hovered, focused or selected) as muted small text (no icon, prefix `#`), at most 2, with the rest shown as `+N`. With no tags they take no space; the row is cut at the card's edge. Phones see tags in the sidebar (§6.3).
 
 ### 6.3 Sidebar (drawer)
 

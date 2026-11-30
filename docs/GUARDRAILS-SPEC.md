@@ -413,7 +413,7 @@ The Workpad section of the card drawer becomes four parts, and a part without co
 3. **Review**: the latest review, sorted by failed, disputed, passed/not applicable; a command row shows the command and its duration, and a judging row shows the basis and file location; an observing command is marked "observing"; a shared workspace is noted; the header shows the round, the model and tokens. There is a **Rerun** (conditions as in AUTO-REVIEW-SPEC §9.2).
 4. **Steps** (formerly Plan, renamed on 2026-11-10, see CARD-PLAN-SPEC): comes from the native todo, unchanged (free).
 
-Removed: Checks (self-reported verification), Confusions (the agent now uses the question tool), the environment stamp, freshness, "Delivered with N open items". The card face signal keeps only `Acceptance n/m` and the review state (Checked / Sent back / Review failed / Review unavailable); while a review is in progress it does not occupy the signal row and is shown by the indicator strip below.
+Removed: Checks (self-reported verification), Confusions (the agent now uses the question tool), the environment stamp, freshness, "Delivered with N open items". The card keeps only `Acceptance n/m` (muted, in its hover row) and the review state (Checked / Sent back / Review failed / Review unavailable; the footer's first activity item, danger colour only for Review failed and Sent back, CARD-DISPLAY-SPEC §2.1); while a review is in progress it does not occupy the footer and is shown by the indicator strip below.
 
 #### 7.1.1 Card face indicator strip (requested by the user on 2026-10-28)
 
@@ -426,7 +426,7 @@ While a review runs, a strip unfolds at the bottom of the card, and folds away w
 
 - One sentence in the accent color, with three parts separated by `·`: `Reviewing`; `{passed}/{total} passed` (passed includes not applicable; observing commands are not counted in total; when there are failures it becomes `{passed}/{total} passed · {n} failed`, with the failure count in the danger color); what it is doing now, in the muted color: in the command phase `running {name}`, in the review session phase `judging {n} checks`, and `starting…` when there are no results yet.
 - The data comes from `task.review.items` (§6.4) and is refreshed with the existing board etag read, with no new polling. The shared `reviewProgress(review)` (`shared/auto-review.ts`, provided by phase B) returns `{ passed, failed, total, phase: "starting" | "running" | "judging" | "done", current?: string, judging?: number }`: `total` counts only gating items, `current` is the name of the command being run, and `judging` is the number of items the review session is judging; the client only renders.
-- At the end the last frame is held for 600 ms (so a person can see `7/7 passed` or `1 failed`) and then folded away with `Collapse`, while the signal row switches to Checked / Sent back; with Reduce Motion it folds immediately.
+- At the end the last frame is held for 600 ms (so a person can see `7/7 passed` or `1 failed`) and then folded away with `Collapse`, while the footer switches to Checked / Sent back; with Reduce Motion it folds immediately.
 - Accessibility: the label reads "Auto review running, 3 of 7 passed, running npm test".
 - Copy keys (English, in all catalogs): `Reviewing`, `{passed}/{total} passed`, `{n} failed`, `running {name}`, `judging {n} checks`, `starting…`. A command name is user content and is not translated.
 

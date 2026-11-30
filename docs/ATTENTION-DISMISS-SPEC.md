@@ -70,7 +70,7 @@ Snooze in a list calls `attention.dismiss { taskId, list, signals }` with the ca
 
 ### 3.3 Card and sidebar
 
-- The card keeps all its signals unchanged. A snoozed list adds a small `BellOff` marker with the text `Snoozed`; the card's accessibility label includes `Snoozed`.
+- The card keeps all its signals unchanged. A snoozed list adds a small `BellOff` marker with the text `Snoozed` to the card's hover row (CARD-DISPLAY-SPEC §2.2); the card's accessibility label includes `Snoozed`.
 - While any list is snoozed, the card sidebar shows at the top `Snoozed. It comes back when something new happens.` and an **Unsnooze** button.
 - Session cards, session preview and Mark as read behave as usual.
 

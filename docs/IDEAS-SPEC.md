@@ -119,7 +119,7 @@ The user asked that an agent can manage ideas itself (close, edit, delete); for 
 
 ### 5.1 Board card
 
-When there is an open idea, the signal row at the bottom of the card shows a light bulb icon (`Lightbulb`) plus the count; at 0 it is not shown. The accessibility text includes "N ideas".
+When there is an open idea, the card's hover row (CARD-DISPLAY-SPEC §2.2) shows a muted light bulb icon (`Lightbulb`) plus the count; at 0 it is not shown. The accessibility text includes "N ideas".
 
 ### 5.2 Sidebar Ideas block
 

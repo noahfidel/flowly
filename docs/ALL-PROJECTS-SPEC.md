@@ -35,8 +35,8 @@ order or projects, and every write still goes through the card's own project.
 
 - **Included projects:** the live projects. Archived projects are never included, even with *Show archived*
   on; that switch still shows archived cards of the included projects.
-- Each card shows a small muted project label (the project name, one line, truncated) first in its meta row,
-  only in All. It is part of the card's accessibility label.
+- Each card shows a small muted project label (the project name, one line, truncated) on its own line above the
+  title (CARD-DISPLAY-SPEC §2), only in All. It is part of the card's accessibility label.
 - Everything a card does uses **the card's own project**, never a board-wide one: the drawer and its sessions,
   links, the session defaults (MODEL-DEFAULTS-SPEC), legacy scope, workpad, Switch local/worktree, the card
   menu's *Move to* submenu (that project's enabled lanes and lane names), the "Moved to …"

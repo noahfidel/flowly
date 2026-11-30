@@ -120,7 +120,7 @@ Card: "Check whether a card counts as running while subagents run". Claude Code'
 
 - One definition, `cardActivity` / `cardActivities` in `shared/card-running.ts`: `sessions` (the card's live sessions in a `running` turn), `starting` (`initializing`), `subagents` (the running provider subagents of the card's sessions plus their active child agents elsewhere, per the ruling), `running` (any of them) and `since` (the earliest start among them: a session's `activeTurn.startedAt`, a child's `activeTurn.startedAt` else `createdAt`, the oldest running provider subagent's `createdAt`).
 - It drives the card's live edge and accessible name, the card signal, the overview's running count (`runningTasks`; `runningSessions` still counts sessions only) and the running list's rows and their `since`. The card sidebar's header stays session-based.
-- Card signal while only subagents work: `1 subagent working` / `{n} subagents working` (running colour, pulsing), in place of `{n} running`. A session running or starting keeps the existing signal.
+- Card signal while only subagents work: `1 subagent working` / `{n} subagents working` (muted, a still dot; the running edge is the cue, CARD-DISPLAY-SPEC §2.1), in place of `{n} running`. A session running or starting keeps the existing signal.
 
 ### 10.2 Data
 

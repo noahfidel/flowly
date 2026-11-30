@@ -207,7 +207,9 @@ Card marker: every agent delivery also writes the snapshot into the workpad's `d
 
 ### 6.1 Card face
 
-Add one signal to `CardSignals` (`client/card.tsx`), shown only when there is a workpad, and only one by priority:
+> Superseded by GUARDRAILS-SPEC §7.1: the card shows only `Acceptance {done}/{total}`, muted, in its hover row (CARD-DISPLAY-SPEC §2.2, since 2026-11-30). The table below is kept as the original design.
+
+Add one signal to the card's signals (`client/card.tsx`), shown only when there is a workpad, and only one by priority:
 
 | Condition | Text | Color |
 | --- | --- | --- |
