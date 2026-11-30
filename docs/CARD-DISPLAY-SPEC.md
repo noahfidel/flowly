@@ -17,8 +17,8 @@ Top to bottom. Every tier is omitted when empty; tiers are `space[2]` apart.
 | Project | the project name, only on the All projects board (ALL-PROJECTS-SPEC §3) | one small muted line with a folder icon, truncated |
 | Title | task title, up to 3 lines | unchanged |
 | Activity | one line of what the agent did, with its relative time (`activityLines`) | muted; AI mark when it is the progress summary |
-| Hover row | workspace kind (§8), type, umbrella chip, tags (`#a #b +n`), workpad checks, ideas count, session count, Snoozed, Last known | desktop only; one muted line, truncated |
-| Footer | left: attention items, then at most one activity item; right: the ticket key | one row, `space[3]` between items |
+| Hover row | workspace kind (§8), type, umbrella chip, tags (`#a #b +n`), workpad checks, ideas count, session count | desktop only; one muted line, truncated |
+| Footer | left: attention items, at most one activity item, then *Last known* and *Snoozed*; right: the ticket key | one row, `space[3]` between items |
 
 ### 2.1 Footer
 
@@ -39,12 +39,15 @@ Then at most one activity item, muted, the first that applies:
 
 Items 2–4 follow the *Session activity* switch; item 1 always shows.
 
+After the activity item, muted: **Last known** (`Clock`; the session state is the last one read, follows *Session activity*) and **Snoozed** (`BellOff`; ATTENTION-DISMISS-SPEC §3.3, always). They stay on the face because the card sidebar has no other place for them.
+
 Right, aligned to the end: the ticket, issue or PR key with its service's logo (CONNECTORS-SPEC §8.3), when *Ticket or issue* is shown.
 
 ### 2.2 Hover row
 
-- Shown only with a pointer (not on touch devices) while the card is hovered, focused or selected.
-- Each item follows its switch (§3): workspace kind, type, umbrella chip (title cut to 20 characters, ` · role` when set; UMBRELLA-SPEC §7), tags (first two, then `+n`), workpad checks (`Acceptance n/m`), ideas (`Lightbulb` + count), session count, *Last known*; *Snoozed* (ATTENTION-DISMISS-SPEC §3.3) always.
+- Shown only with a pointer (not on touch devices) while the card is hovered or selected (not on keyboard or click focus, which would keep it open after a click).
+- Never while any card on the board is being dragged, the dragged card included, so lanes do not change height under a drag.
+- Each item follows its switch (§3): workspace kind, type, umbrella chip (title cut to 20 characters, ` · role` when set; UMBRELLA-SPEC §7), tags (first two, then `+n`), workpad checks (`Acceptance n/m`), ideas (`Lightbulb` + count), session count.
 - So that cards in a lane do not jump, the row takes the place of the (last) activity line while it shows. A card with no activity line opens the row with `Collapse` instead.
 - Phones and touch screens have no hover row: these facts are in the card sidebar (header, Tags, Umbrella, Workpad, Ideas, Sessions).
 
@@ -63,10 +66,10 @@ Host-scoped (`board-view` settings), so every board on this device uses them.
 | Activity line (`cardActivity`) | `auto`: progress summary, else latest output · `progress` · `output` · `both` · `none` | `auto` |
 | Workspace, Priority, Type, Ticket, Tags, Session activity, Workpad checks, Ideas, Umbrella | shown / hidden (`cardHidden`: list of hidden field ids) | all shown |
 
-- Ticket controls the footer's key and Priority the stripe. Workspace, Type, Tags, Workpad checks, Ideas and Umbrella control the hover row (§2.2). Session activity controls the footer's running, unread and Loading… items and the hover row's session count and *Last known*.
+- Ticket controls the footer's key and Priority the stripe. Workspace, Type, Tags, Workpad checks, Ideas and Umbrella control the hover row (§2.2). Session activity controls the footer's running, unread, Loading… and *Last known* items and the hover row's session count.
 - Always shown, not configurable: Needs you (questions and approvals), errors, waiting on cards, Workspace unavailable, Wrapped up, Archived, Legacy, the review result. They tell the user to act or explain why the card behaves differently.
 - `both` restores the earlier two-line behaviour (progress line, then output line).
-- The page shows a live preview card built from sample data with the current options, its hover row always open (on phones too), and a *Reset to defaults* row. The Details group says that its fields other than the ticket and priority edge show when pointing at a card.
+- The page shows a live preview card built from sample data with the current options, its hover row always open as an extra line under the activity line (on phones too; it never replaces the activity line there, so the Activity line choice stays visible), and a *Reset to defaults* row. The Details group says that its fields other than the ticket and priority edge show when pointing at a card.
 - The board's Sort menu ends with *Card display…*, which opens Settings on the Cards page.
 - The same page has a **Card sidebar** group for the open card's section order and which sections start open (DRAWER-SPEC, Section order).
 
@@ -74,7 +77,7 @@ Host-scoped (`board-view` settings), so every board on this device uses them.
 
 - `cardActivity: "auto" | "progress" | "output" | "both" | "none"`, default `auto`.
 - `cardHidden: string[]` (≤ 20, each ≤ 40 chars), default `[]`. Unknown ids are kept and ignored, so a newer client's value never invalidates the whole board-view document on an older one.
-- Pure helpers in `shared/card-display.ts`: `cardDisplay(view)` → per-field visibility; `activityLines(mode, hasProgress, hasOutput)` → which lines show; `cardFooter(input)` → the footer's attention items, its one activity item (each with a tone: needs-you, danger or muted), the session count and *Last known* for the hover row (§2.1, §2.2).
+- Pure helpers in `shared/card-display.ts`: `cardDisplay(view)` → per-field visibility; `activityLines(mode, hasProgress, hasOutput)` → which lines show; `cardFooter(input)` → the footer's attention items, its one activity item (each with a tone: needs-you, danger or muted), then *Last known* and *Snoozed*, and the session count for the hover row (§2.1, §2.2).
 
 ## 5. Onboarding
 
@@ -85,7 +88,7 @@ New one-time tip `card-display`, shown when the current project has 6 or more ac
 1. Default card: title first (the project line above it only on All projects), at most one activity line, one footer row; nothing else above the title, no priority text.
 2. Needs you appears once for a question, an approval or both; errors are a separate danger item; unread is not shown while Needs you shows.
 3. The footer shows at most one activity item, ranked review result, running, unread, Loading…; only Needs you, errors and a failed or sent-back review are coloured.
-4. On a desktop board, hovering, focusing or selecting a card shows the hover row in place of the activity line (no height change), or opens it below the title when there is no activity line. Touch devices never show it.
+4. On a desktop board, hovering or selecting a card shows the hover row in place of the activity line (no height change), or opens it below the title when there is no activity line. Touch devices never show it, and no card shows it while a card is being dragged.
 5. Each switch hides its field on the board and in the preview immediately; settings persist across reload.
 6. Activity modes behave as in §3; `auto` shows output only when there is no progress summary.
 7. Always-shown items stay when every switch is off (`shared/card-display.test.ts`).
