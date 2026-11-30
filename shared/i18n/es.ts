@@ -354,6 +354,7 @@ const catalog: Catalog = {
   "Current branch of the project root": "Rama actual de la raíz del proyecto",
   "New branch (optional)": "Rama nueva (opcional)",
   "Leave empty to generate kanban/<title>-xxxxxx": "Déjalo vacío para generar kanban/<título>-xxxxxx",
+  "Leave empty to use the Linear branch": "Déjalo vacío para usar la rama de Linear",
   "Start an agent now": "Iniciar un agente ahora",
   "Instruction": "Instrucción",
   "What should the agent do first?": "¿Qué debe hacer primero el agente?",

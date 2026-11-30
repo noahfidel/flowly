@@ -354,6 +354,7 @@ const catalog: Catalog = {
   "Current branch of the project root": "프로젝트 루트의 현재 브랜치",
   "New branch (optional)": "새 브랜치(선택)",
   "Leave empty to generate kanban/<title>-xxxxxx": "비워 두면 kanban/<제목>-xxxxxx를 생성합니다",
+  "Leave empty to use the Linear branch": "비워 두면 Linear 브랜치를 사용합니다",
   "Start an agent now": "지금 에이전트 시작",
   "Instruction": "지시",
   "What should the agent do first?": "에이전트가 먼저 무엇을 해야 하나요?",

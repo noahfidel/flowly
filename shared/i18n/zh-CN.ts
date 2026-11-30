@@ -354,6 +354,7 @@ const catalog: Catalog = {
   "Current branch of the project root": "项目根目录的当前分支",
   "New branch (optional)": "新分支（可选）",
   "Leave empty to generate kanban/<title>-xxxxxx": "留空则生成 kanban/<标题>-xxxxxx",
+  "Leave empty to use the Linear branch": "留空则使用 Linear 分支",
   "Start an agent now": "立即启动智能体",
   "Instruction": "指令",
   "What should the agent do first?": "智能体应该先做什么？",

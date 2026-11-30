@@ -53,6 +53,7 @@ import { firstMessage } from "./first-message";
 import { newCardPromptState, renderStartPrompt, startPromptVariables } from "../shared/start-prompt";
 import { startStatus } from "./quick-task";
 import type { Attachment } from "./web-images";
+import { linearBranchDefault, nextBranchValue } from "./branch-default";
 import { connectorFamilies, connectorLimits, familyOf, type ConnectorFamily, type ConnectorProvider, type ExternalSummary } from "../shared/connectors";
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -801,7 +802,7 @@ export function TaskForm({
       () => (seed?.mode === "worktree" && !project.links ? "worktree" : "directory"),
     ),
     [workspaceId, setWorkspace] = useState(""),
-    [branchName, setBranch] = useState(""),
+    [branchName, setBranch] = useState(() => (task ? "" : linearBranchDefault(seed?.externals || []))),
     [baseRef, setBase] = useState(""),
     [pending, setPending] = useState(false),
     [error, setError] = useState("");
@@ -835,6 +836,14 @@ export function TaskForm({
       prefilled.current = item.summary;
     }
   });
+  // New branch follows the attached Linear issue's branch while the user has not typed their own value.
+  const branchDefault = useMemo(() => linearBranchDefault(externals), [externals]);
+  const lastBranchDefault = useRef(branchDefault);
+  useEffect(() => {
+    const lastDefault = lastBranchDefault.current;
+    lastBranchDefault.current = branchDefault;
+    if (lastDefault !== branchDefault) setBranch((current) => nextBranchValue({ current, lastDefault, nextDefault: branchDefault }));
+  }, [branchDefault]);
   const externalKeys = useMemo(() => new Set(externals.map((x) => pickKey(familyOf(x.provider), x.item.key))), [externals]);
   // Items other cards of this project already reference (shown, still choosable).
   const externalUse = useMemo(() => {
@@ -1152,7 +1161,7 @@ export function TaskForm({
                     value={branchName}
                     onChange={setBranch}
                     plain
-                    placeholder={t("Leave empty to generate kanban/<title>-xxxxxx")}
+                    placeholder={externals.some((x) => familyOf(x.provider) === "linear") ? t("Leave empty to use the Linear branch") : t("Leave empty to generate kanban/<title>-xxxxxx")}
                   />
                 </>
               )}

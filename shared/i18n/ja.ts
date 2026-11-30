@@ -354,6 +354,7 @@ const catalog: Catalog = {
   "Current branch of the project root": "プロジェクトルートの現在のブランチ",
   "New branch (optional)": "新しいブランチ（任意）",
   "Leave empty to generate kanban/<title>-xxxxxx": "空欄の場合は kanban/<タイトル>-xxxxxx を生成します",
+  "Leave empty to use the Linear branch": "空欄の場合は Linear のブランチを使用します",
   "Start an agent now": "今すぐエージェントを開始",
   "Instruction": "指示",
   "What should the agent do first?": "エージェントに最初に何をさせますか？",
