@@ -4,24 +4,9 @@ import { t, tn } from "../shared/i18n";
 import type { WorkpadSignal } from "../shared/workpad";
 import type { SessionAttentionSummary } from "../shared/session-attention";
 import type { CardOutput } from "./card-output";
+import { showsSubagents } from "../shared/card-display";
 
-/**
- * Whether the card's signals show "N subagents working" (SUBAGENTS-SPEC §10): only subagents work and the card
- * shows session state at all (workspace there, state ready or last known, or the count-only fallback). The
- * accessible name follows the same rule.
- */
-export function showsSubagents(c: {
-  subagents: number;
-  available: boolean;
-  summaryState: "ready" | "loading" | "stale" | "unavailable";
-  summary?: SessionAttentionSummary;
-  running: number;
-  sessions: number;
-}): boolean {
-  if (!c.subagents || !c.available || c.summaryState === "loading" || c.summaryState === "unavailable") return false;
-  if (c.summary) return !c.summary.running && !c.summary.starting;
-  return c.sessions > 0 && !c.running;
-}
+export { showsSubagents };
 
 /** The card's workpad signal: only `Acceptance n/m` (GUARDRAILS-SPEC §7.1). */
 export function workpadText(signal: WorkpadSignal) {

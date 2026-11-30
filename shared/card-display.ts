@@ -63,3 +63,113 @@ export function activityLines(mode: CardActivity, hasProgress: boolean, hasOutpu
       return { progress: hasProgress, output: !hasProgress && hasOutput };
   }
 }
+
+/** Session state the card can show; `summary` counts only while the state is ready or last known. */
+type CardSessions = {
+  subagents: number;
+  available: boolean;
+  summaryState: "ready" | "loading" | "stale" | "unavailable";
+  summary?: { running: number; starting: number } | null;
+  running: number;
+  sessions: number;
+};
+
+/**
+ * Whether the card shows "N subagents working" (SUBAGENTS-SPEC §10): only subagents work and the card
+ * shows session state at all (workspace there, state ready or last known, or the count-only fallback). The
+ * accessible name follows the same rule.
+ */
+export function showsSubagents(c: CardSessions): boolean {
+  if (!c.subagents || !c.available || c.summaryState === "loading" || c.summaryState === "unavailable") return false;
+  if (c.summary) return !c.summary.running && !c.summary.starting;
+  return c.sessions > 0 && !c.running;
+}
+
+/** How a footer item is coloured (CARD-DISPLAY-SPEC §2.3): only what asks the user to act has colour. */
+export type CardTone = "needsYou" | "danger" | "muted";
+
+export type CardFooterItem =
+  | { kind: "needs-you"; tone: CardTone }
+  | { kind: "errors"; tone: CardTone; count: number }
+  | { kind: "wrapped"; tone: CardTone }
+  | { kind: "workspace-unavailable"; tone: CardTone }
+  | { kind: "waiting"; tone: CardTone; count: number }
+  | { kind: "archived"; tone: CardTone }
+  | { kind: "legacy"; tone: CardTone }
+  | { kind: "review"; tone: CardTone }
+  /** `of`: the session count when no session summary is known yet ("2/3 running"). */
+  | { kind: "running"; tone: CardTone; count: number; of?: number }
+  | { kind: "starting"; tone: CardTone; count: number }
+  | { kind: "subagents"; tone: CardTone; count: number }
+  | { kind: "unread"; tone: CardTone; count: number }
+  | { kind: "loading"; tone: CardTone }
+  | { kind: "state-unavailable"; tone: CardTone };
+
+export type CardFooterInput = Omit<CardSessions, "summary"> & {
+  /** Open agent questions on the card. */
+  questions: number;
+  /** Done/Cancelled and wrapped up: its workspace is archived on purpose. */
+  wrapped: boolean;
+  summary?: { questions: number; permissions: number; errors: number; running: number; starting: number; unread: number; total: number } | null;
+  waiting: number;
+  archived: boolean;
+  legacy: boolean;
+  /** The automatic review the card shows (`visibleReview`), if any. */
+  review: { state: string } | null;
+  /** The Session activity switch. */
+  sessionsShown: boolean;
+};
+
+export type CardFooter = {
+  /** Always shown, in order: Needs you, errors, Wrapped up / Workspace unavailable, Waiting on, Archived, Legacy. */
+  attention: CardFooterItem[];
+  /** At most one: review result, running, unread, Loading… (CARD-DISPLAY-SPEC §2.1). */
+  activity: CardFooterItem | null;
+  /** For the hover row: how many sessions (0 shows nothing) and whether the state is only last known. */
+  sessions: number;
+  lastKnown: boolean;
+};
+
+/** The card's footer and the session facts of its hover row (CARD-DISPLAY-SPEC §2.1, §2.2). */
+export function cardFooter(c: CardFooterInput): CardFooter {
+  const known = c.summaryState === "ready" || c.summaryState === "stale";
+  const live = c.available && known && c.summary ? c.summary : null;
+  const needsYou = c.questions > 0 || !!(live && (live.questions || live.permissions));
+  const attention: CardFooterItem[] = [];
+  if (needsYou) attention.push({ kind: "needs-you", tone: "needsYou" });
+  if (live?.errors) attention.push({ kind: "errors", tone: "danger", count: live.errors });
+  if (!c.available) attention.push(c.wrapped ? { kind: "wrapped", tone: "muted" } : { kind: "workspace-unavailable", tone: "muted" });
+  if (c.waiting) attention.push({ kind: "waiting", tone: "muted", count: c.waiting });
+  if (c.archived) attention.push({ kind: "archived", tone: "muted" });
+  if (c.legacy) attention.push({ kind: "legacy", tone: "muted" });
+
+  const sessions = c.available && c.sessionsShown;
+  const activity = ((): CardFooterItem | null => {
+    // A running review has its own strip under the card.
+    if (c.review && c.review.state !== "running")
+      return { kind: "review", tone: c.review.state === "failed" || c.review.state === "rework" ? "danger" : "muted" };
+    if (!sessions) return null;
+    if (c.summaryState === "loading") return { kind: "loading", tone: "muted" };
+    if (c.summaryState === "unavailable") return { kind: "state-unavailable", tone: "muted" };
+    const subagents = showsSubagents({ ...c, summary: live });
+    if (live) {
+      if (live.starting && !live.running) return { kind: "starting", tone: "muted", count: live.starting };
+      if (live.running || live.starting) return { kind: "running", tone: "muted", count: live.running + live.starting };
+      if (subagents) return { kind: "subagents", tone: "muted", count: c.subagents };
+      // A session with an open question is already Needs you.
+      const unread = Math.max(0, live.unread - c.questions - live.questions);
+      if (unread && !needsYou) return { kind: "unread", tone: "muted", count: unread };
+      return null;
+    }
+    if (c.sessions && c.running) return { kind: "running", tone: "muted", count: c.running, of: c.sessions };
+    if (subagents) return { kind: "subagents", tone: "muted", count: c.subagents };
+    return null;
+  })();
+
+  return {
+    attention,
+    activity,
+    sessions: sessions && known ? (live ? live.total : c.sessions) : 0,
+    lastKnown: !!(sessions && live && c.summaryState === "stale"),
+  };
+}
