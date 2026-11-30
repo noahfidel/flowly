@@ -51,10 +51,10 @@ export const paseoHome = () =>
 export type WorktreeBranch = { refName: string; baseRef: string; branchedFrom?: BranchedFrom };
 /**
  * Internal create options, not part of the RPC. `linearBranch`: the Linear branch name of an issue the caller links
- * after the card is made (an agent's `linear`), so the worktree branches as it (START-CARD-SPEC §6); `checkout` is
- * set by the create when the worktree checked out an existing branch instead of making one.
+ * after the card is made (an agent's `linear`), so the worktree branches as it (START-CARD-SPEC §6). A worktree card
+ * that checked out an existing branch stores no `baseRef`.
  */
-export type CreateOptions = { linearBranch?: string | null; checkout?: string };
+export type CreateOptions = { linearBranch?: string | null };
 
 /**
  * Branch for a worktree card created without an explicit name. Derived from the
@@ -608,7 +608,6 @@ export class BoardService {
         if (checkout) {
           baseRef = undefined;
           branchName = checkout;
-          if (options) options.checkout = checkout;
         }
         cardBaseRef = baseRef && (branch?.baseRef ?? baseRef);
         const intent = createHash("sha256")

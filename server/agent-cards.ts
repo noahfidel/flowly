@@ -329,8 +329,7 @@ export class AgentCards {
     const release = this.reserve(caller.agentId, caller.dispatcher);
     // Why an inherited umbrella did not take the card (UMBRELLA-SPEC §4.1, D11); the card is made either way.
     const notices: string[] = [];
-    // The worktree branches as the Linear issue's own branch (START-CARD-SPEC §6); `checkout` comes back set when it
-    // checked out an existing one.
+    // The worktree branches as the Linear issue's own branch (START-CARD-SPEC §6).
     const options: CreateOptions = chosen && linear ? { linearBranch: await linearBranchOf(linear.external, this.connectors) } : {};
     let task: Task;
     try {
@@ -368,18 +367,21 @@ export class AgentCards {
     if (plan) await this.planOnCreate(caller, task.id, plan);
     if (linear) await this.linearOnCreate(caller, task.id, linear);
     const after = await this.store.read();
-    const base: WorktreeBase | undefined = options.checkout
-      ? { ref: options.checkout, from: "checkout" }
+    const stored = after.tasks.find((t) => t.id === task.id) ?? task;
+    // A worktree card with no base checked out an existing branch, and only the Linear one is checked out.
+    const checkout = chosen && options.linearBranch && !stored.baseRef ? options.linearBranch : undefined;
+    const base: WorktreeBase | undefined = checkout
+      ? { ref: checkout, from: "checkout" }
       : chosen && {
           ref: chosen.refName,
           from: chosen.from,
           ...(chosen.branchedFrom ? { parentTaskId: chosen.branchedFrom.taskId, ahead: chosen.branchedFrom.ahead } : {}),
         };
     return {
-      card: cardView(after, this.project(after, caller), after.tasks.find((t) => t.id === task.id) ?? task, await this.linearView(after, task.id)),
+      card: cardView(after, this.project(after, caller), stored, await this.linearView(after, task.id)),
       replayed: false,
       ...(base ? { base } : {}),
-      ...(chosen?.warnings.length && !options.checkout ? { warnings: chosen.warnings } : {}),
+      ...(chosen?.warnings.length && !checkout ? { warnings: chosen.warnings } : {}),
       ...(notices.length ? { notice: notices.join("\n") } : {}),
     };
   }
