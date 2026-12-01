@@ -26,3 +26,32 @@ export function switchOffered(input: {
 export function blockerNotice(blockers: readonly string[]): string {
   return blockers.length ? t("Can't switch: {reasons}", { reasons: blockers.join(" ") }) : "";
 }
+
+/** The dialog's check keeps showing the last answer across a card revision, but only for the same card and direction. */
+export function keepSwitchCheck(previousKey: readonly unknown[] | undefined, taskId: string, direction: SwitchDirection): boolean {
+  return !!previousKey && previousKey[2] === taskId && previousKey[4] === direction;
+}
+
+/** Switch is pressable only on a settled answer for this opening: no blocker, nothing running, no kept or refetching check. */
+export function switchConfirmable(input: { blocked: boolean; busy: boolean; placeholder: boolean; fetching: boolean }): boolean {
+  return !input.blocked && !input.busy && !input.placeholder && !input.fetching;
+}
+
+/**
+ * After a successful switch New session opens only once the card shows its new workspace (WORKSPACE-SWITCH-SPEC §14):
+ * `from` is the workspace it left. "wait" until the drawer's workspace, context (not a kept pre-switch one) and
+ * start inputs have all resolved for the new workspace; "drop" when it resolved as unavailable, so the form does not
+ * pop up later.
+ */
+export function startAfterSwitch(input: {
+  from: string;
+  workspaceId: string;
+  workspaceRead: boolean;
+  contextSettled: boolean;
+  available: boolean;
+  startReady: boolean;
+}): "open" | "wait" | "drop" {
+  if (input.workspaceId === input.from || !input.workspaceRead || !input.contextSettled) return "wait";
+  if (!input.available) return "drop";
+  return input.startReady ? "open" : "wait";
+}

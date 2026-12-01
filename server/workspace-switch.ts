@@ -796,7 +796,6 @@ export class WorkspaceSwitchService {
   }
 }
 
-
 /**
  * A switch ends the old session (it is archived) and its suggested next moves were written for it, so they go:
  * an empty suggestion per session that still has open ones, the agent's own "nothing for the user" record

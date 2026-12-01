@@ -9,7 +9,7 @@ import type { Task } from "../shared/model";
 import * as rpc from "../shared/rpc";
 import { Actions, Button, Field, Label, Notice, Theme, font, message, monoFont, radius, relativeTime, space, toneColor, useTheme } from "./ui";
 import { t, tn } from "../shared/i18n";
-import { blockerNotice, type SwitchDirection } from "./workspace-switch-logic";
+import { blockerNotice, keepSwitchCheck, switchConfirmable, type SwitchDirection } from "./workspace-switch-logic";
 
 export type { SwitchDirection };
 export type SwitchDone = { text: string; warnings: string[] };
@@ -207,7 +207,8 @@ export function SwitchModal({
     gcTime: 0,
     staleTime: 0,
     // A refetch for a new card revision keeps the last answer on screen: no flicker back to "Checking…" with Switch disabled.
-    placeholderData: (previous) => previous,
+    // Only for the same card and direction: another opening or direction shows "Checking…", never its blockers.
+    placeholderData: (previous, previousQuery) => (keepSwitchCheck(previousQuery?.queryKey, task.id, direction) ? previous : undefined),
     // A handover requested from here arrives while the dialog is open.
     refetchInterval: asked ? 5000 : false,
   });
@@ -219,8 +220,8 @@ export function SwitchModal({
   const uncommitted = !toWorktree ? data?.worktree?.uncommitted ?? 0 : 0;
   const copyBack = !toWorktree ? data?.worktree?.copyBack ?? null : null;
   const conflicts = copyBack?.conflicts.length ?? 0;
-  // A refetch behind kept data no longer disables the button; only a first check (no data yet) does.
-  const off = blocked || busy;
+  // A kept or refetching check keeps its notice and rows on screen, but Switch waits for a settled answer.
+  const off = !switchConfirmable({ blocked, busy, placeholder: check.isPlaceholderData, fetching: check.isFetching });
   async function confirm(choice: Choice | "switch") {
     if (!data || busy) return;
     setPending(choice);

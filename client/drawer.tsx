@@ -93,7 +93,7 @@ import { planApproved, planOf } from "../shared/plans";
 import { TaskWorkpad } from "./task-workpad";
 import { TaskTags } from "./task-tags";
 import { ReleaseModal, ReleaseNotice, SwitchModal } from "./workspace-switch";
-import { switchOffered, type SwitchDirection } from "./workspace-switch-logic";
+import { startAfterSwitch, switchOffered, type SwitchDirection } from "./workspace-switch-logic";
 import { drawerSectionOrder, drawerSectionsOpen, type AnyDrawerSection, type DrawerSection } from "../shared/drawer-sections";
 import { ideaInstruction } from "../shared/ideas";
 import { cardPromptState, drawerSessionsRead, drawerStartReady, drawerStartText } from "./start-prompt-logic";
@@ -135,6 +135,7 @@ function TaskDrawerView({
   sessionDefaults,
   startRequest,
   startIdea,
+  switchNewSession,
   onAllIdeas,
   guardrails = false,
   autoReview = false,
@@ -193,6 +194,8 @@ function TaskDrawerView({
   startRequest?: string;
   /** With startRequest: prefill Start session from this idea (the Ideas page's "Do it in a new session"). */
   startIdea?: Idea;
+  /** A switch just ended on the board: open New session once the card shows its new workspace (`from` is the one it left). */
+  switchNewSession?: { key: string; from: string };
   /** Opens the project Ideas page showing only this card (IDEAS-INBOX-SPEC §5). */
   onAllIdeas?(taskId: string): void;
   /** Guardrails on (Settings and the project switch): the Workpad shows what this card was sent back for (GUARDRAILS-SPEC §7.1). */
@@ -524,6 +527,33 @@ function TaskDrawerView({
       )
       .finally(() => setRestoring(false));
   });
+  // After a switch New session opens only once the card shows the new workspace and its reads resolved, never on the
+  // old checkout's directory, sessions or availability (WORKSPACE-SWITCH-SPEC §14).
+  const [afterSwitch, setAfterSwitch] = useState<string | null>(null);
+  const consumedSwitchStart = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!switchNewSession || consumedSwitchStart.current === switchNewSession.key) return;
+    consumedSwitchStart.current = switchNewSession.key;
+    setAfterSwitch(switchNewSession.from);
+  }, [switchNewSession]);
+  const afterSwitchStep = afterSwitch
+    ? startAfterSwitch({
+        from: afterSwitch,
+        workspaceId: task.workspaceId,
+        workspaceRead: !!workspace.data && !workspace.isError,
+        contextSettled: scope.isSuccess && !scope.isPlaceholderData,
+        available: !unavailable,
+        startReady,
+      })
+    : "wait";
+  useEffect(() => {
+    if (!active || !afterSwitch || afterSwitchStep === "wait") return;
+    setAfterSwitch(null);
+    if (afterSwitchStep === "drop") return;
+    setSelected("");
+    setIdeaSession(null);
+    setShowNew(true);
+  }, [active, afterSwitch, afterSwitchStep]);
   const startDisabled = !active || restoring || (unavailable && !restoresOnStart);
   const legacy = isLegacyScope(task, project);
   const resourceIssue = workspace.error
@@ -1467,11 +1497,9 @@ function TaskDrawerView({
           setSwitching(null);
           toast.show(result.text, { variant: "success" });
           for (const warning of result.warnings) toast.show(warning, { variant: "warning" });
+          // The flow ends in New session once the card shows its new workspace; nothing is sent (§14, D2).
+          setAfterSwitch(task.workspaceId);
           refreshAll();
-          // The flow ends in New session: the card's workspace is the new one; nothing is sent (WORKSPACE-SWITCH-SPEC §14, D2).
-          setSelected("");
-          setIdeaSession(null);
-          setShowNew(true);
         }}
       />
       <ReleaseModal

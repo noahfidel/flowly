@@ -425,6 +425,8 @@ function BoardContent(
     [ideaCard, setIdeaCard] = useState(""),
     // `idea`: Start session prefilled from an idea on the Ideas page (IDEAS-SPEC §6.3).
     [startRequest, setStartRequest] = useState<{ taskId: string; key: string; idea?: Idea } | null>(null),
+    // A switch ended on the board: that card's drawer opens New session once it shows the new workspace.
+    [switchStart, setSwitchStart] = useState<{ taskId: string; key: string; from: string } | null>(null),
     [mobileStatus, setMobileStatus] = useState<Status>("todo"),
     // Phones: a lane chosen from the status chooser fades in; a swiped one is already on screen (UI-UX-SPEC §5).
     [lanePick, setLanePick] = useState(0),
@@ -2507,6 +2509,7 @@ function BoardContent(
           startRequest?.taskId === drawer.item.task.id ? startRequest.key : undefined
         }
         startIdea={startRequest?.taskId === drawer.item.task.id ? startRequest.idea : undefined}
+        switchNewSession={switchStart?.taskId === drawer.item.task.id ? { key: switchStart.key, from: switchStart.from } : undefined}
         onAllIdeas={showCardIdeas}
         guardrails={features.memory && drawer.item.project.memory !== false}
         autoReview={projectAutoReview({ groups: projected?.groups ?? noGroups }, drawer.item.project).enabled}
@@ -3534,9 +3537,9 @@ function BoardContent(
               toast.show(result.text, { variant: "success" });
               for (const warning of result.warnings) toast.show(warning, { variant: "warning" });
               refresh();
-              // The flow ends in New session for the card, in its new workspace; nothing is sent (WORKSPACE-SWITCH-SPEC §14, D2).
+              // The flow ends in New session in its new workspace; the drawer waits until the card shows it (§14, D2).
               setTask(switchTask.id);
-              setStartRequest({ taskId: switchTask.id, key: `start-${Date.now()}` });
+              setSwitchStart({ taskId: switchTask.id, key: `switch-${Date.now()}`, from: switchTask.workspaceId });
             }}
           />
         )}
