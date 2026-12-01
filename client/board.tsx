@@ -1383,6 +1383,7 @@ function BoardContent(
   const cardMenuFor = useStableCallback((t: Task) => cardMenu(t));
   // Stable drawer callbacks (memoized drawer).
   const closeDrawer = useStableCallback(() => {
+    setSwitchStart(null);
     setDrawerFocus(null);
     setTask("");
   });
@@ -2510,6 +2511,7 @@ function BoardContent(
         }
         startIdea={startRequest?.taskId === drawer.item.task.id ? startRequest.idea : undefined}
         switchNewSession={switchStart?.taskId === drawer.item.task.id ? { key: switchStart.key, from: switchStart.from } : undefined}
+        onSwitchNewSessionConsumed={(key) => setSwitchStart((current) => (current?.key === key ? null : current))}
         onAllIdeas={showCardIdeas}
         guardrails={features.memory && drawer.item.project.memory !== false}
         autoReview={projectAutoReview({ groups: projected?.groups ?? noGroups }, drawer.item.project).enabled}

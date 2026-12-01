@@ -136,6 +136,7 @@ function TaskDrawerView({
   startRequest,
   startIdea,
   switchNewSession,
+  onSwitchNewSessionConsumed,
   onAllIdeas,
   guardrails = false,
   autoReview = false,
@@ -196,6 +197,8 @@ function TaskDrawerView({
   startIdea?: Idea;
   /** A switch just ended on the board: open New session once the card shows its new workspace (`from` is the one it left). */
   switchNewSession?: { key: string; from: string };
+  /** The drawer took the switchNewSession marker; the board clears it so a reopened drawer does not take it again. */
+  onSwitchNewSessionConsumed?(key: string): void;
   /** Opens the project Ideas page showing only this card (IDEAS-INBOX-SPEC §5). */
   onAllIdeas?(taskId: string): void;
   /** Guardrails on (Settings and the project switch): the Workpad shows what this card was sent back for (GUARDRAILS-SPEC §7.1). */
@@ -535,6 +538,7 @@ function TaskDrawerView({
     if (!switchNewSession || consumedSwitchStart.current === switchNewSession.key) return;
     consumedSwitchStart.current = switchNewSession.key;
     setAfterSwitch(switchNewSession.from);
+    onSwitchNewSessionConsumed?.(switchNewSession.key);
   }, [switchNewSession]);
   const afterSwitchStep = afterSwitch
     ? startAfterSwitch({
@@ -549,11 +553,15 @@ function TaskDrawerView({
   useEffect(() => {
     if (!active || !afterSwitch || afterSwitchStep === "wait") return;
     setAfterSwitch(null);
-    if (afterSwitchStep === "drop") return;
+    if (afterSwitchStep === "drop") return void toast.show(t("Switched, but the new workspace is not available yet."), { variant: "warning" });
     setSelected("");
     setIdeaSession(null);
     setShowNew(true);
   }, [active, afterSwitch, afterSwitchStep]);
+  // A drawer that is not shown does not open New session later (unmounting drops the marker with the state).
+  useEffect(() => {
+    if (!active) setAfterSwitch(null);
+  }, [active]);
   const startDisabled = !active || restoring || (unavailable && !restoresOnStart);
   const legacy = isLegacyScope(task, project);
   const resourceIssue = workspace.error

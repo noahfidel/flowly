@@ -1385,6 +1385,7 @@ const catalog: Catalog = {
   "Card moved to worktree {branch}. Start a session to continue.": "カードを worktree {branch} に移しました。続けるにはセッションを開始してください。",
   "Card moved to the main checkout. Start a session to continue.": "カードをメインのチェックアウトに移しました。続けるにはセッションを開始してください。",
   "Can't switch: {reasons}": "切り替えできません: {reasons}",
+  "Switched, but the new workspace is not available yet.": "切り替えました。ただし、新しいワークスペースはまだ利用できません。",
   "Asked {session} for a handover.": "{session} に引き継ぎを依頼しました。",
   "Switch to worktree": "worktree に切り替え",
   "Switch to local": "ローカルに切り替え",

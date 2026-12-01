@@ -1385,6 +1385,7 @@ const catalog: Catalog = {
   "Card moved to worktree {branch}. Start a session to continue.": "卡片已移到 worktree {branch}。啟動一個工作階段以繼續。",
   "Card moved to the main checkout. Start a session to continue.": "卡片已移到主要檢出目錄。啟動一個工作階段以繼續。",
   "Can't switch: {reasons}": "無法切換：{reasons}",
+  "Switched, but the new workspace is not available yet.": "已切換，但新的工作區暫時無法使用。",
   "Asked {session} for a handover.": "已請 {session} 寫交接說明。",
   "Switch to worktree": "切換到 worktree",
   "Switch to local": "切換到本機",

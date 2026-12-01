@@ -1385,6 +1385,7 @@ const catalog: Catalog = {
   "Card moved to worktree {branch}. Start a session to continue.": "카드를 worktree {branch}로 옮겼습니다. 계속하려면 세션을 시작하세요.",
   "Card moved to the main checkout. Start a session to continue.": "카드를 메인 체크아웃으로 옮겼습니다. 계속하려면 세션을 시작하세요.",
   "Can't switch: {reasons}": "전환할 수 없습니다: {reasons}",
+  "Switched, but the new workspace is not available yet.": "전환했지만 새 작업 공간은 아직 사용할 수 없습니다.",
   "Asked {session} for a handover.": "{session}에게 인수인계를 요청했습니다.",
   "Switch to worktree": "worktree로 전환",
   "Switch to local": "로컬로 전환",

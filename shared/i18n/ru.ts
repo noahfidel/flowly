@@ -1385,6 +1385,7 @@ const catalog: Catalog = {
   "Card moved to worktree {branch}. Start a session to continue.": "Карточка перенесена в worktree {branch}. Запустите сессию, чтобы продолжить.",
   "Card moved to the main checkout. Start a session to continue.": "Карточка перенесена в основной checkout. Запустите сессию, чтобы продолжить.",
   "Can't switch: {reasons}": "Переключение невозможно: {reasons}",
+  "Switched, but the new workspace is not available yet.": "Переключено, но новое рабочее пространство пока недоступно.",
   "Asked {session} for a handover.": "Передача дел запрошена у {session}.",
   "Switch to worktree": "Переключить на worktree",
   "Switch to local": "Переключить на локальный",
