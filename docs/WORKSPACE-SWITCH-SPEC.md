@@ -7,7 +7,9 @@ The main use case (user, 2026-10-29): a feature was developed in the shared main
 ## 0. User decisions (2026-10-29)
 
 1. The old workspace is archived when the card switches; its sessions too.
-2. After a switch Flowly starts nothing. The user starts the next session.
+2. After a switch Flowly starts nothing. The user starts the next session. The dialog ends by opening New session for the card (§3.1); nothing is sent until the user sends it.
+
+Ruling D2 (Noah, 2026-12-01): after a successful switch, in either direction, the Switch dialog opens New session in the card's new workspace; the user writes and sends the first message, and Flowly sends nothing. The card's suggested next moves are cleared by the switch, because they were written for the old session.
 3. Carry over as much information as possible: the same card (nothing on it is copied or lost), a handover, the old sessions' conversations, and the old sessions stay visible on the card.
 4. **Flowly copies all uncommitted changes of the main checkout into the new worktree.** No selection happens in the shared checkout at switch time. (The user suggested the `paseo.json` worktree setup script for the copy; Flowly does the same copy itself, see below.)
 5. **The card's changes are identified by its sessions, not by the git index**, because the index is shared. A **handover** lists them; the new session **trims** the worktree to them.
@@ -71,14 +73,15 @@ The dialog updates when the handover arrives. A switch without a handover is all
 
 ### 3.1 Entry points and dialog
 
-- **Switch to worktree…** in the card's ⋯ menu and next to the Workspace badge in the card sidebar's Details & workspace section ([CARD-DISPLAY-SPEC](CARD-DISPLAY-SPEC.md) §8, `client/task-metadata.tsx`). Shown for cards whose workspace is not a worktree.
+- **Switch to worktree…** in the card's ⋯ menu (the board card's ⋯ menu and the card sidebar's; one rule for both: not for a finished or archived card, an archived project, or a local card of a linked project; **Switch to local…** for a worktree card) and next to the Workspace badge in the card sidebar's Details & workspace section ([CARD-DISPLAY-SPEC](CARD-DISPLAY-SPEC.md) §8, `client/task-metadata.tsx`). Shown for cards whose workspace is not a worktree.
 - The dialog (from `tasks.switch-check`) shows:
   - **Branch**: editable, prefilled `kanban/<slug>-<hash>` (`generatedBranchName`, the switch's operation ID as seed).
   - **Base**: "{main branch} at {short sha}", the main checkout's HEAD.
   - **Copied**: "All uncommitted changes of the main checkout: {n} files ({m} new)". The list is folded. The main checkout is not changed.
   - **Handover**: as in §2.2.
   - **Old workspace**: "Archives the current workspace and its {n} sessions." (only its sessions when the card does not own it, §3.3 step 8)
-  - Blockers and warnings (§3.2); **Switch** is disabled while a blocker remains.
+  - Blockers and warnings (§3.2); **Switch** is disabled while a blocker remains, and a notice "Can't switch: {reasons}" under the rows says why (the red rows alone are not enough). A refetch for a newer card revision keeps the last answer on screen: no flicker back to "Checking…" and no disabled button while it runs.
+  - On success the dialog closes and New session opens for the card in its new workspace (D2); the next moves of the card's earlier session are cleared (event `next_moves_suggested` with an empty list per session that had open ones).
 
 ### 3.2 Preflight `tasks.switch-check({ id, direction: "to_worktree" })`
 
@@ -277,8 +280,8 @@ The welcome tour's More features list gains "Move a card to its own worktree whe
 
 ## 14. Acceptance
 
-- Switch to worktree on a local card in a main checkout holding this card's and another card's changes (a shared file, a new file each): the new worktree starts at the main checkout's HEAD and holds all of them; the main checkout is unchanged; the card is bound to the worktree, owns it, lists the old workspace in `previousWorkspaces`; the handoff file is a card input; the old workspace (when owned) and sessions are archived; no session starts.
-- Each blocker of §3.2 refuses the switch with its reason; a retry with the same `operationId` creates no second workspace.
+- Switch to worktree on a local card in a main checkout holding this card's and another card's changes (a shared file, a new file each): the new worktree starts at the main checkout's HEAD and holds all of them; the main checkout is unchanged; the card is bound to the worktree, owns it, lists the old workspace in `previousWorkspaces`; the handoff file is a card input; the old workspace (when owned) and sessions are archived; the card's earlier next moves are cleared; no session starts, and the dialog opens New session in the worktree for the user to send the first message (D2).
+- Each blocker of §3.2 refuses the switch with its reason, shown in the dialog as a notice, and a switch run that throws is logged (`logFailure`, the card id in the context); a retry with the same `operationId` creates no second workspace.
 - Handover: `flowly_handover` stores files and notes, replaces the previous one, shows up in `get_task` and in `handoff.md`; **Ask for a handover** sends the fixed prompt to an idle session only.
 - After trimming, release removes exactly the worktree's diff from the main checkout. The other card's lines in the shared file, its new file and its staged state stay. `released.patch` exists. **Undo release** restores the lines.
 - Release is refused when a card line was edited in the worktree, when those lines changed or were committed in the main checkout, when they are partly staged, or while a card session runs.
