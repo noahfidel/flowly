@@ -7,6 +7,10 @@ import { dirname, join } from "node:path";
 import { BoardStore } from "./store";
 import { WorkspaceSwitchService, workspaceSessions } from "./workspace-switch";
 import { handoverPrompt } from "../shared/workspace-switch";
+import { openNextMoves } from "../shared/next-moves";
+import { logFailure } from "./error-report";
+
+vi.mock("./error-report", () => ({ logFailure: vi.fn() }));
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -405,4 +409,24 @@ test("every session listing of a switch includes agents in background workspaces
   for (const call of x.listCalls) expect(call).toMatchObject({ filter: { includeBackground: true } });
   expect(await workspaceSessions(x.paseo, "w-local", true)).toHaveLength(1);
   expect(x.listCalls.at(-1)).toMatchObject({ filter: { includeArchived: true, includeBackground: true } });
+});
+
+test("a switch clears the card's suggested next moves, which were written for the old session", async () => {
+  const x = await fixture();
+  await x.store.mutate((b) => {
+    x.store.event(b, { taskId: "t", agentId: "a1", actor: "agent", action: "next_moves_suggested", note: "Run the plan", moves: [{ label: "Run the plan", prompt: "Run the plan" }] });
+  });
+  const open = async () => openNextMoves((await x.store.read()).events, "a1");
+  expect(await open()).not.toBeNull();
+  await x.service.run({ id: "t", revision: 3, operationId: "op-moves", direction: "to_worktree", branchName: "kanban/m" }, x.paseo);
+  expect(await open()).toBeNull();
+});
+
+test("a switch run that throws is logged with the card id in the context and rethrown", async () => {
+  const x = await fixture({ agentStatus: "running" });
+  vi.mocked(logFailure).mockClear();
+  await expect(x.service.run({ id: "t", revision: 3, operationId: "op1", direction: "to_worktree" }, x.paseo)).rejects.toThrow(/Cannot switch/);
+  expect(vi.mocked(logFailure)).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(logFailure).mock.calls[0][0]).toBe("Flowly workspace switch failed:");
+  expect(vi.mocked(logFailure).mock.calls[0][2]).toBe("t");
 });

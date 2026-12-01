@@ -12,6 +12,8 @@ import type { SummaryEntry } from "../shared/summary";
 import { folderOf, handoverPrompt } from "../shared/workspace-switch";
 import { putArtifact } from "./artifacts";
 import { generatedBranchName } from "./service";
+import { logFailure } from "./error-report";
+import { nextMovesAction, noMovesNote, openNextMoves } from "../shared/next-moves";
 import { ToolError } from "./tool-error";
 import {
   applyCopyBack,
@@ -319,7 +321,17 @@ export class WorkspaceSwitchService {
     return { sent: true };
   }
 
-  async run(
+  /** A switch that throws is logged (the dialog shows the message; the log is what the daemon keeps), then rethrown. */
+  async run(input: Parameters<WorkspaceSwitchService["runSwitch"]>[0], paseo: PaseoApi) {
+    try {
+      return await this.runSwitch(input, paseo);
+    } catch (error) {
+      logFailure("Flowly workspace switch failed:", error, input.id);
+      throw error;
+    }
+  }
+
+  private async runSwitch(
     input: {
       id: string;
       revision: number;
@@ -418,6 +430,7 @@ export class WorkspaceSwitchService {
         action: "workspace_switched",
         note: `${check.workspace?.kind || "local"} → worktree ${branchName}, ${snap.tracked.length + snap.untracked.length} files copied`,
       });
+      clearNextMoves(this.store, b, t.id);
       putArtifact(this.store, b, { taskId: t.id, role: "input", kind: "file", target, title: "Handoff", note: "Read first: what moved, the handover, and how to trim this worktree.", createdBy: "human" }, now);
     });
     const warnings = await this.archiveOld(paseo, check);
@@ -532,6 +545,7 @@ export class WorkspaceSwitchService {
                 : `, ${uncommitted} uncommitted change${uncommitted === 1 ? "" : "s"} discarded (saved as a patch)`
         }`,
       });
+      clearNextMoves(this.store, b, t.id);
       putArtifact(this.store, b, { taskId: t.id, role: "input", kind: "file", target, title: "Handoff", note: "Read first: what moved and where the earlier branch is.", createdBy: "human" }, now);
     });
     const warnings = await this.archiveOld(paseo, check);
@@ -782,3 +796,15 @@ export class WorkspaceSwitchService {
   }
 }
 
+
+/**
+ * A switch ends the old session (it is archived) and its suggested next moves were written for it, so they go:
+ * an empty suggestion per session that still has open ones, the agent's own "nothing for the user" record
+ * (WORKSPACE-SWITCH-SPEC §14).
+ */
+function clearNextMoves(store: BoardStore, board: Board, taskId: string) {
+  const events = board.events.filter((e) => e.taskId === taskId);
+  const agents = new Set(events.filter((e) => e.action === nextMovesAction && e.agentId).map((e) => e.agentId!));
+  for (const agentId of agents)
+    if (openNextMoves(events, agentId)) store.event(board, { taskId, agentId, actor: "human", action: nextMovesAction, note: noMovesNote, moves: [] });
+}
