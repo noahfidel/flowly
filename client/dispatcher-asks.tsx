@@ -10,7 +10,7 @@ import { QueuedMessages, sameQueued } from "./queued-messages";
 import { Button, IconButton, Label, Notice, TextBox, font, message, noFocusRing, radius, space, touch, useTheme } from "./ui";
 import { answersWithText, sameItem } from "./dispatcher-panel-logic";
 import { markAsksAnswered } from "./answered-asks";
-import { startAgainMessage } from "./start-again";
+import { startAgainMessage, startFailure } from "./start-again";
 
 /** Asks pinned on top of the card sidebar during the need-you step-through, answered in place (DISPATCHER-SPEC §9.4; Ruling, Noah 2026-11-09). */
 
@@ -299,7 +299,11 @@ function Ended({ item, onChanged }: { item: AskItem; onChanged(): void }) {
                     toast.show(t("Session started"), { variant: "success" });
                     onChanged();
                   },
-                  (e) => setError(startAgainMessage(message(e))),
+                  (e) => {
+                    // The same key can never succeed (START-CARD-SPEC §4.4): the next press uses a new one.
+                    if (startFailure(message(e)).newAttempt) key.current = `again-${item.signal}-${Date.now()}`;
+                    setError(startAgainMessage(message(e)));
+                  },
                 )
                 .finally(() => setBusy(false));
             }}

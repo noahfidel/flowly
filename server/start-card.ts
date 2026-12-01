@@ -34,6 +34,15 @@ export { startCardInputSchema, startCardResultSchema } from "../shared/tools";
 const execute = promisify(execFile);
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const finished = (status: string) => status === "done" || status === "cancelled";
+/**
+ * A failed move's error with its retry advice: an agent retries with the same idempotencyKey or a new one; the user's
+ * Start (a human caller) is told to try again, and `NEW_ATTEMPT_NEEDED` tells the client to make a new attempt (a new
+ * key) because the same one can never succeed (START-CARD-SPEC §4.4).
+ */
+function moveFailure(caller: CardCaller, text: string, retry: "same" | "new", code = "START_FAILED") {
+  if (!caller.human) return new ToolError(code, `${text} ${retry === "same" ? "Retry with the same idempotencyKey." : "Use a new idempotencyKey."}`);
+  return new ToolError(retry === "new" && code === "START_FAILED" ? "NEW_ATTEMPT_NEEDED" : code, `${text} Try again.`);
+}
 
 /**
  * The first message when the caller gives none: the card's title and description, then its approved plan
@@ -321,14 +330,21 @@ export class CardStarter {
     if (!task || task.archivedAt || finished(task.status)) return [];
     const project = board.projects.find((p) => p.id === task.projectId);
     if (!project || project.archivedAt) return [];
-    const workspace = await paseo.workspaces.ref(task.workspaceId).refresh().catch(() => null);
-    if (!workspace || workspace.archivingAt) return [];
+    // A transport error is not "no workspace": the start must not fall back to where the card is (D1).
+    let workspace: Awaited<ReturnType<ReturnType<PaseoApi["workspaces"]["ref"]>["refresh"]>>;
+    try {
+      workspace = await paseo.workspaces.ref(task.workspaceId).refresh();
+    } catch (e) {
+      logFailure("Flowly start session workspace not read:", e, `card ${task.id}`);
+      throw new ToolError("START_FAILED", `Flowly could not read the card's workspace, so nothing was started: ${errorText(e)}. Try again.`);
+    }
+    if (!workspace || workspace.archivingAt) throw new ToolError("RESOURCE_UNAVAILABLE", "The card's workspace is unavailable or being archived.");
     let sessions: Awaited<ReturnType<typeof workspaceSessions>>;
     try {
       sessions = await workspaceSessions(paseo, task.workspaceId, true);
     } catch (e) {
       logFailure("Flowly start session workspace sessions not read:", e, `card ${task.id}`);
-      throw new ToolError("START_FAILED", `Flowly could not read the sessions of the card's workspace, so it could not tell whether the card moves to a worktree: ${errorText(e)}`);
+      throw new ToolError("START_FAILED", `Flowly could not read the sessions of the card's workspace, so it could not tell whether the card moves to a worktree: ${errorText(e)}. Try again.`);
     }
     if (this.placement(task, project, workspace, sessions) !== "move") return [];
     const caller: CardCaller = { agentId: "user", projectId: project.id, human: true };
@@ -503,7 +519,7 @@ export class CardStarter {
     // An unreadable kept request is left on disk and refuses this key; it never becomes a new request.
     const unreadable = (e: unknown) => {
       logFailure("Flowly start_card kept worktree request unreadable:", e, `card ${task.id} operation ${operationId}`);
-      return new ToolError("START_FAILED", "The worktree request kept for this idempotencyKey is unreadable. Use a new idempotencyKey.");
+      return moveFailure(caller, "The worktree request kept for this start is unreadable.", "new");
     };
     let kept: unknown;
     try {
@@ -593,7 +609,7 @@ export class CardStarter {
     } catch (e) {
       // Paseo may have made it anyway; the same idempotencyKey sends the same request again.
       logFailure("Flowly start_card worktree not created:", e, `card ${task.id} operation ${operationId}`);
-      throw new ToolError("START_FAILED", `Paseo did not create the worktree: ${errorText(e)}. Retry with the same idempotencyKey.`);
+      throw moveFailure(caller, `Paseo did not create the worktree: ${errorText(e)}.`, "same");
     }
     // The same key may give back a worktree an earlier refusal archived (or one since removed): never bind it.
     let made: Awaited<ReturnType<ReturnType<PaseoApi["workspaces"]["ref"]>["refresh"]>>;
@@ -601,10 +617,10 @@ export class CardStarter {
       made = await paseo.workspaces.ref(created.id).refresh();
     } catch (e) {
       logFailure("Flowly start_card worktree not checked:", e, `card ${task.id} worktree ${created.id}`);
-      throw new ToolError("START_FAILED", `Flowly could not check worktree workspace ${created.id}; the card was not moved. Retry with the same idempotencyKey.`);
+      throw moveFailure(caller, `Flowly could not check worktree workspace ${created.id}; the card was not moved.`, "same");
     }
     if (!made || made.archivingAt)
-      throw new ToolError("START_FAILED", `Paseo returned worktree workspace ${created.id} for this idempotencyKey, but it is archived or gone; the card was not moved. Use a new idempotencyKey.`);
+      throw moveFailure(caller, `Paseo returned worktree workspace ${created.id} for this start, but it is archived or gone; the card was not moved.`, "new");
     // A branch made from a remote base never tracks it (§4.1).
     if (request.source.action === "branch-off" && remoteBase(request.source.refName)) await dropUpstream(made.workspaceDirectory, request.source.refName);
     // The commit the worktree really branched from: the parent may have moved since the decision (§11.4).
@@ -614,7 +630,7 @@ export class CardStarter {
     const meanwhile = await workspaceSessions(paseo, old, true).catch((e: unknown) => e);
     if (!Array.isArray(meanwhile)) {
       logFailure("Flowly start_card card not moved:", meanwhile, `card ${task.id} worktree ${created.id}`);
-      throw new ToolError("START_FAILED", `Flowly could not check the card's directory workspace for sessions; the card was not moved. Retry with the same idempotencyKey.`);
+      throw moveFailure(caller, "Flowly could not check the card's directory workspace for sessions; the card was not moved.", "same");
     }
     if (meanwhile.length) {
       const problem = await this.archive(paseo, created.id);
@@ -679,7 +695,10 @@ export class CardStarter {
         kept = !used ? "its sessions could not be read" : used.length ? "it has a session" : await this.archive(paseo, created.id);
       }
       logFailure("Flowly start_card card not moved:", new Error(`${rebind.refused}${kept ? ` Worktree kept: ${kept}.` : " Worktree archived."}`), `card ${task.id} worktree ${created.id}`);
-      throw new ToolError(rebind.code ?? "START_FAILED", `${rebind.refused} ${kept ? `Worktree workspace ${created.id} was kept (${kept}).` : `The unused worktree workspace ${created.id} was archived.`}`);
+      // The same key would get this worktree back from Paseo, so a retry needs a new attempt.
+      const message = `${rebind.refused} ${kept ? `Worktree workspace ${created.id} was kept (${kept}).` : `The unused worktree workspace ${created.id} was archived.`}`;
+      if (!caller.human) throw new ToolError(rebind.code ?? "START_FAILED", message);
+      throw moveFailure(caller, message, "new", rebind.code);
     }
     const shared = rebind.shared;
     // Archived only while it still never had a session and no other card refers to it (§4.3).

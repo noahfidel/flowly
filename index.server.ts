@@ -764,10 +764,10 @@ export default function contribute(host: PluginServerContext) {
   // The drawer's Start first moves an owned, never-used directory card to a new worktree (START-CARD-SPEC §4.4, D1); a
   // failed move is the call's error, never a start in the directory.
   server.handle(rpc.prepareSession, async (input, { paseo }) => {
-    tools.attach(paseo);
-    const prepared = await (input.moveToWorktree
-      ? tools.starter.prepareStart(input.id, input.operationId, paseo)
-      : tools.prepareSession(input.id, input.operationId, paseo));
+    // The Start's errors keep their code (`CODE: message`), so the form knows when to make a new attempt.
+    const prepared = await tools.prepareNewSession(input.id, input.operationId, paseo, !!input.moveToWorktree).catch((e: unknown) => {
+      throw input.moveToWorktree ? codedError(e) : e;
+    });
     await moveStartedCard(store, input.id).catch((e) => logFailure("Flowly card not moved out of Backlog:", e, input.id));
     return prepared;
   });

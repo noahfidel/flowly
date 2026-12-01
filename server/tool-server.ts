@@ -935,6 +935,14 @@ export class ToolServer {
     );
     return job;
   }
+  /**
+   * `tools.prepare-session`: the drawer's Start (`moveToWorktree`) first moves an owned, never-used directory card to
+   * a new worktree (START-CARD-SPEC §4.4, D1); New task and Quick task prepare where the card is.
+   */
+  prepareNewSession(taskId: string, operationId: string, paseo: PaseoApi, moveToWorktree: boolean) {
+    this.attach(paseo);
+    return moveToWorktree ? this.starter.prepareStart(taskId, operationId, paseo) : this.prepareSession(taskId, operationId, paseo);
+  }
   async prepareExisting(taskId: string, agentId: string, paseo: PaseoApi) {
     this.attach(paseo);
     await this.start();

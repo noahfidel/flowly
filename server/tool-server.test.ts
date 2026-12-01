@@ -362,6 +362,8 @@ test("prepared ID and scoped files are stable, selected existing actor verified"
     x.server.prepareSession("t", "operation", x.paseo),
   ]);
   expect(a.agentId).toBe(b.agentId);
+  // The session is created where it was prepared: the card's current workspace (START-CARD-SPEC §4.4).
+  expect(a.workspaceId).toBe("w");
   // A new session gets the MCP server at launch, not in its saved config.
   expect(a).not.toHaveProperty("mcp");
   expect(await x.server.secrets.contextMethods(a.agentId)).toEqual(["launch-mcp"]);
@@ -385,6 +387,19 @@ test("prepared ID and scoped files are stable, selected existing actor verified"
   expect(
     (await x.server.accessState("t", "actor", x.paseo)).lastSuccessAt,
   ).toBeNull();
+});
+test("tools.prepare-session moves the card only for the drawer's Start (START-CARD-SPEC §4.4)", async () => {
+  const x = await setup();
+  const start = vi.spyOn(x.server.starter, "prepareStart");
+  // New task and Quick task: prepared where the card is, the start-card move never runs.
+  const plain = await x.server.prepareNewSession("t", "plain", x.paseo, false);
+  expect(plain.workspaceId).toBe("w");
+  expect(start).not.toHaveBeenCalled();
+  // The drawer's Start goes through the starter's move (here a used directory card, so it stays).
+  const drawer = await x.server.prepareNewSession("t", "drawer", x.paseo, true);
+  expect(start).toHaveBeenCalledWith("t", "drawer", x.paseo);
+  expect(drawer.workspaceId).toBe("w");
+  expect((await x.store.read()).tasks.find((t) => t.id === "t")?.workspaceId).toBe("w");
 });
 test("CLI runs a complete scoped flow; replay, wrong env, snapshots and flags", async () => {
   const x = await setup(),

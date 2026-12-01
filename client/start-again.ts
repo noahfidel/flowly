@@ -17,6 +17,15 @@ export function startAgainMessage(error: string): string {
   return refusalText(error, refusals);
 }
 
+/**
+ * A Start's failure (`CODE: message`; START-CARD-SPEC §4.4): the daemon's own text, and whether the next try needs a
+ * new attempt (a new operation id or idempotencyKey), because the same one can never succeed.
+ */
+export function startFailure(error: string): { text: string; newAttempt: boolean } {
+  const coded = /^([A-Z_]+): ([\s\S]*)$/.exec(error);
+  return coded ? { text: coded[2], newAttempt: coded[1] === "NEW_ATTEMPT_NEEDED" } : { text: error, newAttempt: false };
+}
+
 /** Start dispatcher's refusals in the user's words (DISPATCHER-SPEC §3); the daemon sends `CODE: message`. */
 const dispatcherRefusals: Record<string, string> = {
   DISPATCHER_UNGUARDED: msg("Replace the dispatcher to keep chatting"),

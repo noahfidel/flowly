@@ -782,6 +782,76 @@ test("the drawer's Start shows a failed worktree create as an error, prepares no
   expect((await x.store.read()).tasks.find((t) => t.id === "d")!.workspaceId).toBe("ws-d");
 });
 
+test("the drawer's Start fails when the card's workspace cannot be read or is gone, and prepares nothing", async () => {
+  const x = await setup();
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await x.card("c", { ownsWorkspace: true });
+  const ref = x.paseo.workspaces.ref.bind(x.paseo.workspaces);
+  (x.paseo.workspaces as { ref: typeof ref }).ref = (id: string) =>
+    id === "ws-c"
+      ? ({
+          ...ref(id),
+          refresh: async () => {
+            throw new Error("socket closed");
+          },
+        } as ReturnType<typeof ref>)
+      : ref(id);
+  // A transport error is never read as "no workspace": the start would otherwise land on the main checkout.
+  expect(toolFailure(await x.starter.prepareStart("c", "session-c", x.paseo).catch((e: unknown) => e)).code).toBe("START_FAILED");
+  expect(logged).toHaveBeenCalledWith("Flowly start session workspace not read:", expect.stringContaining("c"), "socket closed");
+  expect(await x.secrets.preparedFor("session-c")).toBeNull();
+  (x.paseo.workspaces as { ref: typeof ref }).ref = ref;
+  // Gone or being archived: as start_card refuses it.
+  await x.card("d", { ownsWorkspace: true });
+  x.workspaces.delete("ws-d");
+  expect(toolFailure(await x.starter.prepareStart("d", "session-d", x.paseo).catch((e: unknown) => e)).code).toBe("RESOURCE_UNAVAILABLE");
+  await x.card("e", { ownsWorkspace: true });
+  x.workspaces.get("ws-e")!.archivingAt = new Date().toISOString();
+  expect(toolFailure(await x.starter.prepareStart("e", "session-e", x.paseo).catch((e: unknown) => e)).code).toBe("RESOURCE_UNAVAILABLE");
+  expect(await x.secrets.preparedFor("session-d")).toBeNull();
+  expect(await x.secrets.preparedFor("session-e")).toBeNull();
+  expect(x.createdWorkspaces).toEqual([]);
+});
+
+test("the drawer's Start words its move errors for the user, and asks for a new attempt only when the same one cannot succeed", async () => {
+  const x = await setup();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await x.card("c", { ownsWorkspace: true });
+  // A lost create: the same attempt converges, so the user just tries again.
+  x.hooks.lostCreates = 1;
+  const lost = toolFailure(await x.starter.prepareStart("c", "session-1", x.paseo).catch((e: unknown) => e));
+  expect(lost).toMatchObject({ code: "START_FAILED", message: expect.stringContaining("Try again") });
+  expect(lost.message).not.toMatch(/idempotencyKey/);
+  expect(await x.starter.prepareStart("c", "session-1", x.paseo)).toMatchObject({ workspaceId: "created-1" });
+  // The card changed while its worktree was made: that worktree is archived, so the same attempt can never succeed.
+  await x.card("d", { ownsWorkspace: true });
+  x.hooks.onCreate = () =>
+    x.store.mutate((board) => {
+      board.tasks.find((t) => t.id === "d")!.title = "Renamed";
+      board.tasks.find((t) => t.id === "d")!.workspaceId = "ws-other";
+    });
+  const changed = toolFailure(await x.starter.prepareStart("d", "session-2", x.paseo).catch((e: unknown) => e));
+  expect(changed.code).toBe("NEW_ATTEMPT_NEEDED");
+  expect(changed.message).not.toMatch(/idempotencyKey/);
+  x.hooks.onCreate = undefined;
+  await x.store.mutate((board) => {
+    board.tasks.find((t) => t.id === "d")!.workspaceId = "ws-d";
+  });
+  // The same attempt gets the archived worktree back from Paseo: a new attempt is needed again, in words for the user.
+  const same = toolFailure(await x.starter.prepareStart("d", "session-2", x.paseo).catch((e: unknown) => e));
+  expect(same.code).toBe("NEW_ATTEMPT_NEEDED");
+  expect(same.message).not.toMatch(/idempotencyKey/);
+  // A new attempt (the client's new operation id) moves the card.
+  expect(await x.starter.prepareStart("d", "session-3", x.paseo)).toMatchObject({ workspaceId: "created-3" });
+  // flowly_start_card keeps its agent wording and code.
+  await x.card("e", { ownsWorkspace: true });
+  x.hooks.lostCreates = 1;
+  expect(toolFailure(await x.starter.start(x.caller, { taskId: "e", idempotencyKey: "go" }, x.paseo).catch((e: unknown) => e))).toMatchObject({
+    code: "START_FAILED",
+    message: expect.stringContaining("Retry with the same idempotencyKey"),
+  });
+});
+
 test("the user's Start again counts a closed session as the card's, as a running or idle one; an archived one does not (ruling, Noah 2026-11-09)", async () => {
   const x = await setup();
   const user = { agentId: "user", projectId: x.caller.projectId, human: true as const };

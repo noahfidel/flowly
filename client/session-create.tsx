@@ -7,6 +7,7 @@ import type { Task } from "../shared/model";
 import type { SessionPreparation } from "../shared/tools";
 import * as rpc from "../shared/rpc";
 import { createPreparedSession } from "./session";
+import { startFailure } from "./start-again";
 import { Theme, useTheme, Button, Label, Field, Choices, Notice, Actions, message, font, radius, space } from "./ui";
 import { AgentPicker, useAgentChoice } from "./agent-choice";
 import { Pressable } from "react-native";
@@ -167,6 +168,11 @@ export function SessionCreate({
             operationId: attempt.current.operationId,
             // An owned, never-used directory card moves to a new worktree first (START-CARD-SPEC §4.4, D1).
             moveToWorktree: true,
+          }).catch((e: unknown) => {
+            const failure = startFailure(message(e));
+            // The same attempt can never succeed: the next Create makes a new one.
+            if (failure.newAttempt) attempt.current = undefined;
+            throw new Error(failure.text);
           });
       if (preparation) {
         attempt.current.prepared = preparation;
