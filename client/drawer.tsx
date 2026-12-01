@@ -195,7 +195,7 @@ function TaskDrawerView({
   startRequest?: string;
   /** With startRequest: prefill Start session from this idea (the Ideas page's "Do it in a new session"). */
   startIdea?: Idea;
-  /** A switch just ended on the board: open New session once the card shows its new workspace (`from` is the one it left). */
+  /** A switch just ended on the board: open New session once the card shows its new workspace `to`. */
   switchNewSession?: { key: string; to: string };
   /** The drawer took the switchNewSession marker; the board clears it so a reopened drawer does not take it again. */
   onSwitchNewSessionConsumed?(key: string): void;
