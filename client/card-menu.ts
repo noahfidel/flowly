@@ -1,6 +1,7 @@
 import type { Status, Task } from "../shared/model";
 import type { MenuEntry } from "./context-menu";
 import { t } from "../shared/i18n";
+import type { SwitchDirection } from "./workspace-switch-logic";
 
 export type CardMenuInput = {
   card: Task;
@@ -18,6 +19,8 @@ export type CardMenuInput = {
   /** The board is a group's: one order per column across its projects (BOARD-GROUPS-SPEC §4), so Move up / Move down
    * step through it even unfiltered. Without it a board of several projects has no shared order and no Move up / down. */
   groupOrder?: boolean;
+  /** The switch the card offers (`switchOffered`, WORKSPACE-SWITCH-SPEC §3.1); null or absent: no item. */
+  switchTo?: SwitchDirection | null;
   actions: {
     open(): void;
     start(): void;
@@ -25,11 +28,12 @@ export type CardMenuInput = {
     reorder(direction: "up" | "down"): void;
     archive(): void;
     remove(): void;
+    switch(direction: SwitchDirection): void;
   };
 };
 
 /** The board card's menu: the ⋯ button, right-click and long-press all open this one. */
-export function boardCardMenu({ card, statuses, laneName, ownArchived, pending, compact, allView, groupOrder = false, actions }: CardMenuInput): MenuEntry[] {
+export function boardCardMenu({ card, statuses, laneName, ownArchived, pending, compact, allView, groupOrder = false, switchTo = null, actions }: CardMenuInput): MenuEntry[] {
   const locked = pending || ownArchived || !!card.archivedAt;
   const reorder: MenuEntry[] =
     compact && (!allView || groupOrder)
@@ -41,6 +45,17 @@ export function boardCardMenu({ card, statuses, laneName, ownArchived, pending, 
   return [
     { id: "open", label: t("Open details"), icon: "PanelRightOpen", onPress: actions.open },
     { id: "start", label: t("Start session"), icon: "Play", disabled: locked, onPress: actions.start },
+    ...(switchTo
+      ? [
+          {
+            id: "switch",
+            label: switchTo === "to_local" ? t("Switch to local…") : t("Switch to worktree…"),
+            icon: switchTo === "to_local" ? "Folder" : "GitBranch",
+            disabled: locked,
+            onPress: () => actions.switch(switchTo),
+          } satisfies MenuEntry,
+        ]
+      : []),
     {
       kind: "submenu",
       id: "move",

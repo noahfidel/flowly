@@ -1384,6 +1384,7 @@ const catalog: Catalog = {
   "When local work gets tangled with other cards, move the card to its own worktree: every uncommitted change is copied, its session keeps only the card's changes, and Release takes them out of the main checkout.": "Quando o trabalho local se mistura com outros cards, mova o card para o próprio worktree: toda alteração não commitada é copiada, a sessão dele mantém só as alterações do card, e Remover as tira do checkout principal.",
   "Card moved to worktree {branch}. Start a session to continue.": "Card movido para o worktree {branch}. Inicie uma sessão para continuar.",
   "Card moved to the main checkout. Start a session to continue.": "Card movido para o checkout principal. Inicie uma sessão para continuar.",
+  "Can't switch: {reasons}": "Não é possível alternar: {reasons}",
   "Asked {session} for a handover.": "Repasse pedido a {session}.",
   "Switch to worktree": "Mudar para worktree",
   "Switch to local": "Mudar para local",

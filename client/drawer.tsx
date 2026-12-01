@@ -92,7 +92,8 @@ import { planAwareDefaults } from "./task-plan-logic";
 import { planApproved, planOf } from "../shared/plans";
 import { TaskWorkpad } from "./task-workpad";
 import { TaskTags } from "./task-tags";
-import { ReleaseModal, ReleaseNotice, SwitchModal, type SwitchDirection } from "./workspace-switch";
+import { ReleaseModal, ReleaseNotice, SwitchModal } from "./workspace-switch";
+import { switchOffered, type SwitchDirection } from "./workspace-switch-logic";
 import { drawerSectionOrder, drawerSectionsOpen, type AnyDrawerSection, type DrawerSection } from "../shared/drawer-sections";
 import { ideaInstruction } from "../shared/ideas";
 import { cardPromptState, drawerSessionsRead, drawerStartReady, drawerStartText } from "./start-prompt-logic";
@@ -679,8 +680,13 @@ function TaskDrawerView({
   // purpose, so neither offer Wrap up again nor warn that they are unavailable.
   const wrapped = finished ? currentWrapup(events, task.id) : null;
   // Switch between the main checkout and a worktree (WORKSPACE-SWITCH-SPEC §3.1, §9).
-  const switchTo: SwitchDirection | null =
-    !place || finished || task.archivedAt || project.archivedAt ? null : place === "worktree" ? "to_local" : project.links?.length ? null : "to_worktree";
+  const switchTo: SwitchDirection | null = switchOffered({
+    place,
+    status: task.status,
+    archived: !!task.archivedAt,
+    projectArchived: !!project.archivedAt,
+    linkedProject: !!project.links?.length,
+  });
   const releasePending = task.switch?.release === "pending" && !task.archivedAt;
   const prUrl = prReviewCardUrl(task);
   const taskActions = (): MenuEntry[] => [
@@ -1462,6 +1468,10 @@ function TaskDrawerView({
           toast.show(result.text, { variant: "success" });
           for (const warning of result.warnings) toast.show(warning, { variant: "warning" });
           refreshAll();
+          // The flow ends in New session: the card's workspace is the new one; nothing is sent (WORKSPACE-SWITCH-SPEC §14, D2).
+          setSelected("");
+          setIdeaSession(null);
+          setShowNew(true);
         }}
       />
       <ReleaseModal

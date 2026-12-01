@@ -113,7 +113,8 @@ import { NewTaskFab } from "./new-task-fab";
 import { SettingsOpenerContext } from "./settings-opener";
 import { findingDescription, workflowInsightsSettings, workflowSettingsValues, type Finding } from "../shared/workflow-insights";
 import { WrapupModal } from "./wrapup";
-import { SwitchModal, type SwitchDirection } from "./workspace-switch";
+import { SwitchModal } from "./workspace-switch";
+import { switchOffered, type SwitchDirection } from "./workspace-switch-logic";
 import { performanceLogOn, performanceSettings, featureSettings, featureSettingsValues, ideasSettings, ideasSettingsValues, modelSettings, modelSettingsValues, shortcutSettings, shortcutSettingsValues, wrapupSettings, wrapupSettingsValues, storedFilters, groupCollapsedOf, groupFilterOf, linkedCardFilter, withGroupEntry, type GroupFilter } from "../shared/settings";
 import { pickOutputSession } from "./card-output";
 import { statusChanges } from "./changes";
@@ -1299,7 +1300,15 @@ function BoardContent(
       compact,
       allView,
       groupOrder: !!group,
+      switchTo: switchOffered({
+        place: cardIndex.workspaceKinds.get(card.workspaceId) ?? null,
+        status: card.status,
+        archived: !!card.archivedAt,
+        projectArchived: !!projectOf(card)?.archivedAt,
+        linkedProject: !!projectOf(card)?.links?.length,
+      }),
       actions: {
+        switch: (direction) => setSwitchRequest({ taskId: card.id, direction }),
         open: () => setTask(card.id),
         start: () => {
           setTask(card.id);
@@ -3525,6 +3534,9 @@ function BoardContent(
               toast.show(result.text, { variant: "success" });
               for (const warning of result.warnings) toast.show(warning, { variant: "warning" });
               refresh();
+              // The flow ends in New session for the card, in its new workspace; nothing is sent (WORKSPACE-SWITCH-SPEC §14, D2).
+              setTask(switchTask.id);
+              setStartRequest({ taskId: switchTask.id, key: `start-${Date.now()}` });
             }}
           />
         )}

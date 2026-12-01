@@ -1384,6 +1384,7 @@ const catalog: Catalog = {
   "When local work gets tangled with other cards, move the card to its own worktree: every uncommitted change is copied, its session keeps only the card's changes, and Release takes them out of the main checkout.": "로컬 작업이 다른 카드와 얽히면 카드를 전용 worktree로 옮기세요. 커밋되지 않은 변경 사항이 모두 복사되고, 그 세션이 카드의 변경 사항만 남기며, 'main에서 빼기'가 메인 체크아웃에서 제거합니다.",
   "Card moved to worktree {branch}. Start a session to continue.": "카드를 worktree {branch}로 옮겼습니다. 계속하려면 세션을 시작하세요.",
   "Card moved to the main checkout. Start a session to continue.": "카드를 메인 체크아웃으로 옮겼습니다. 계속하려면 세션을 시작하세요.",
+  "Can't switch: {reasons}": "전환할 수 없습니다: {reasons}",
   "Asked {session} for a handover.": "{session}에게 인수인계를 요청했습니다.",
   "Switch to worktree": "worktree로 전환",
   "Switch to local": "로컬로 전환",

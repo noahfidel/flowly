@@ -16,7 +16,7 @@ const menu = (over: Partial<CardMenuInput> = {}, actions: Partial<CardMenuInput[
     compact: false,
     allView: false,
     ...over,
-    actions: { open: vi.fn(), start: vi.fn(), move: vi.fn(), reorder: vi.fn(), archive: vi.fn(), remove: vi.fn(), ...actions },
+    actions: { open: vi.fn(), start: vi.fn(), move: vi.fn(), reorder: vi.fn(), archive: vi.fn(), remove: vi.fn(), switch: vi.fn(), ...actions },
   });
 
 const ids = (entries: MenuEntry[]) => entries.map((e) => e.id);
@@ -126,5 +126,26 @@ describe("board card menu", () => {
     expect(live.danger).toBe(true);
     expect(archived.label).toBe("Restore card");
     expect(archived.danger).toBe(false);
+  });
+});
+
+describe("board card menu: switch", () => {
+  test("a card that can switch gets the item after Start session, labelled by direction, and it runs the switch", () => {
+    const to = vi.fn();
+    const entries = menu({ switchTo: "to_worktree" }, { switch: to });
+    expect(ids(entries)).toEqual(["open", "start", "switch", "move", "s1", "archive", "delete"]);
+    expect(asItem(find(entries, "switch")).label).toBe("Switch to worktree…");
+    asItem(find(entries, "switch")).onPress();
+    expect(to).toHaveBeenCalledWith("to_worktree");
+    expect(asItem(find(menu({ switchTo: "to_local" }), "switch")).label).toBe("Switch to local…");
+  });
+
+  test("no item for a card that cannot switch (finished, archived or linked-project cards pass null)", () => {
+    expect(ids(menu({ switchTo: null }))).not.toContain("switch");
+    expect(ids(menu())).not.toContain("switch");
+  });
+
+  test("the item is disabled while a write is in flight", () => {
+    expect(asItem(find(menu({ switchTo: "to_worktree", pending: true }), "switch")).disabled).toBe(true);
   });
 });

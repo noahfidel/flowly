@@ -1384,6 +1384,7 @@ const catalog: Catalog = {
   "When local work gets tangled with other cards, move the card to its own worktree: every uncommitted change is copied, its session keeps only the card's changes, and Release takes them out of the main checkout.": "本機工作與其他卡片糾纏時，把卡片移到它自己的 worktree：所有未提交的變更都會複製過去，它的工作階段只保留這張卡片的變更，再用「從主要檢出移出」把它們從主要檢出目錄中移走。",
   "Card moved to worktree {branch}. Start a session to continue.": "卡片已移到 worktree {branch}。啟動一個工作階段以繼續。",
   "Card moved to the main checkout. Start a session to continue.": "卡片已移到主要檢出目錄。啟動一個工作階段以繼續。",
+  "Can't switch: {reasons}": "無法切換：{reasons}",
   "Asked {session} for a handover.": "已請 {session} 寫交接說明。",
   "Switch to worktree": "切換到 worktree",
   "Switch to local": "切換到本機",

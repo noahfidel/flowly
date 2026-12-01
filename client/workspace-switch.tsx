@@ -9,8 +9,9 @@ import type { Task } from "../shared/model";
 import * as rpc from "../shared/rpc";
 import { Actions, Button, Field, Label, Notice, Theme, font, message, monoFont, radius, relativeTime, space, toneColor, useTheme } from "./ui";
 import { t, tn } from "../shared/i18n";
+import { blockerNotice, type SwitchDirection } from "./workspace-switch-logic";
 
-export type SwitchDirection = "to_worktree" | "to_local";
+export type { SwitchDirection };
 export type SwitchDone = { text: string; warnings: string[] };
 
 const operationId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -205,6 +206,8 @@ export function SwitchModal({
     enabled: open,
     gcTime: 0,
     staleTime: 0,
+    // A refetch for a new card revision keeps the last answer on screen: no flicker back to "Checking…" with Switch disabled.
+    placeholderData: (previous) => previous,
     // A handover requested from here arrives while the dialog is open.
     refetchInterval: asked ? 5000 : false,
   });
@@ -216,7 +219,8 @@ export function SwitchModal({
   const uncommitted = !toWorktree ? data?.worktree?.uncommitted ?? 0 : 0;
   const copyBack = !toWorktree ? data?.worktree?.copyBack ?? null : null;
   const conflicts = copyBack?.conflicts.length ?? 0;
-  const off = blocked || busy || check.isFetching;
+  // A refetch behind kept data no longer disables the button; only a first check (no data yet) does.
+  const off = blocked || busy;
   async function confirm(choice: Choice | "switch") {
     if (!data || busy) return;
     setPending(choice);
@@ -342,6 +346,7 @@ export function SwitchModal({
               {!!asked && <Notice tone="info">{asked}</Notice>}
             </View>
           ) : null}
+          {!!data?.blockers.length && <Notice>{blockerNotice(data.blockers)}</Notice>}
           {!!error && <Notice>{error}</Notice>}
           <Actions>
             <Button quiet disabled={busy} onPress={onClose}>
