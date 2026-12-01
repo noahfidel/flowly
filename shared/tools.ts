@@ -1165,6 +1165,16 @@ export const preparationSchema = z.object({
   skillPath: z.string(),
   instructions: z.string(),
 });
+/**
+ * A new session's preparation (`tools.prepare-session`): also the card's workspace it was prepared for, where the
+ * session is created; the drawer's Start may have just moved the card there (START-CARD-SPEC §4.4), with the move's
+ * warnings.
+ */
+export const sessionPreparationSchema = preparationSchema.extend({
+  workspaceId: z.string(),
+  warnings: z.array(z.string()).optional(),
+});
+export type SessionPreparation = z.infer<typeof sessionPreparationSchema>;
 export type ToolContext = z.infer<typeof toolContextSchema>;
 export type ToolResult = z.infer<typeof toolResultSchema>;
 export type ToolPreparation = z.infer<typeof preparationSchema>;

@@ -63,7 +63,7 @@ import {
   umbrellaUpdateInput,
   umbrellaTickInput,
 } from "./umbrella";
-import { healthSchema, preparationSchema, projectIdeaInputSchema, startCardResultSchema } from "./tools";
+import { healthSchema, preparationSchema, projectIdeaInputSchema, sessionPreparationSchema, startCardResultSchema } from "./tools";
 import { connectionInput, connectionSchema, externalSummarySchema, itemTypeSchema } from "./connectors";
 import { linearBoardRowSchema, linearStateSchema, linearTeamSchema } from "./linear-board";
 import { composerStateSchema, composerTarget, maxImages, outgoingImageSchema, queuedMessageSchema } from "./composer";
@@ -732,8 +732,16 @@ export const toolsHealth = defineRpc({
 });
 export const prepareSession = defineRpc({
   name: "tools.prepare-session",
-  input: z.object({ id: z.string(), operationId: z.string().min(1).max(200) }),
-  output: preparationSchema,
+  input: z.object({
+    id: z.string(),
+    operationId: z.string().min(1).max(200),
+    /**
+     * The drawer's Start session: an owned, never-used directory card first moves to a new worktree, as
+     * flowly_start_card moves it (START-CARD-SPEC §4.4, D1). Not set by New task, whose user chose the workspace.
+     */
+    moveToWorktree: z.boolean().optional(),
+  }),
+  output: sessionPreparationSchema,
 });
 export const prepareExisting = defineRpc({
   name: "tools.prepare-existing",

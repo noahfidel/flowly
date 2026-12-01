@@ -4,7 +4,7 @@ import { Modal } from "./modal";
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import type { Task } from "../shared/model";
-import type { ToolPreparation } from "../shared/tools";
+import type { SessionPreparation } from "../shared/tools";
 import * as rpc from "../shared/rpc";
 import { createPreparedSession } from "./session";
 import { Theme, useTheme, Button, Label, Field, Choices, Notice, Actions, message, font, radius, space } from "./ui";
@@ -85,7 +85,7 @@ export function SessionCreate({
     if (!newPrompt) setPrompt(startText());
   }, [open, awaitingStart, startReady]);
   const attempt = useRef<
-    | { operationId: string; messageId: string; fingerprint: string; prepared?: ToolPreparation }
+    | { operationId: string; messageId: string; fingerprint: string; prepared?: SessionPreparation }
     | undefined
   >(undefined);
   const lock = useRef(false);
@@ -134,7 +134,7 @@ export function SessionCreate({
           .refresh();
         if (existing?.agent) {
           if (
-            existing.agent.workspaceId !== task.workspaceId ||
+            existing.agent.workspaceId !== attempt.current.prepared.workspaceId ||
             existing.agent.archivedAt
           )
             throw new Error(
@@ -165,6 +165,8 @@ export function SessionCreate({
         : await prepare({
             id: task.id,
             operationId: attempt.current.operationId,
+            // An owned, never-used directory card moves to a new worktree first (START-CARD-SPEC §4.4, D1).
+            moveToWorktree: true,
           });
       if (preparation) {
         attempt.current.prepared = preparation;
@@ -194,22 +196,23 @@ export function SessionCreate({
         prompt: sessionFirstMessage(newPrompt, task),
         ...(images.length ? { images, clientMessageId: messageId } : {}),
       };
+      // Where the preparation put the card: its new worktree when the Start just moved it.
       const created = preparation
-        ? await createPreparedSession(paseo, task.workspaceId, {
+        ? await createPreparedSession(paseo, preparation.workspaceId, {
             ...options,
             agentId: preparation.agentId,
           })
         : await paseo.workspaces.ref(task.workspaceId).agents.create(options);
       if (images.length) rememberSentImages(messageId, imageUris);
       attachments.clear();
-      onCreated(
-        created.id,
+      const feedback =
         "recovered" in created && created.recovered
           ? t("Session exists after a partial creation response. Check its output before sending more instructions.")
           : ordinary
             ? t("Ordinary session created. Select it to send Kanban instructions later.")
-            : t("Kanban configuration provided. Successful tool calls will be shown separately."),
-      );
+            : t("Kanban configuration provided. Successful tool calls will be shown separately.");
+      // The move's warnings (an earlier folder kept, a base branch note) come from the daemon, in English.
+      onCreated(created.id, [feedback, ...(preparation?.warnings ?? [])].join(" "));
       attempt.current = undefined;
       setCreationPending(false);
       onClose();

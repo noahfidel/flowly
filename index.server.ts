@@ -761,8 +761,13 @@ export default function contribute(host: PluginServerContext) {
   });
   // The board starts the session itself after this call (drawer, New task, quick task): the card leaves Backlog/Todo
   // here (DISPATCHER-SPEC §4.1), the one server step every such start passes through.
+  // The drawer's Start first moves an owned, never-used directory card to a new worktree (START-CARD-SPEC §4.4, D1); a
+  // failed move is the call's error, never a start in the directory.
   server.handle(rpc.prepareSession, async (input, { paseo }) => {
-    const prepared = await tools.prepareSession(input.id, input.operationId, paseo);
+    tools.attach(paseo);
+    const prepared = await (input.moveToWorktree
+      ? tools.starter.prepareStart(input.id, input.operationId, paseo)
+      : tools.prepareSession(input.id, input.operationId, paseo));
     await moveStartedCard(store, input.id).catch((e) => logFailure("Flowly card not moved out of Backlog:", e, input.id));
     return prepared;
   });

@@ -139,7 +139,7 @@ async function setup() {
       prepare: async (taskId, operationId) => {
         const task = (await x.store.read()).tasks.find((t) => t.id === taskId)!;
         const { agentId } = await x.secrets.prepared(taskId, task.workspaceId, operationId);
-        return { agentId, instructions: `INSTRUCTIONS ${taskId}`, contextFile: "/ctx.json", cliPath: "/flowly.mjs", skillPath: "/SKILL.md" };
+        return { agentId, workspaceId: task.workspaceId, instructions: `INSTRUCTIONS ${taskId}`, contextFile: "/ctx.json", cliPath: "/flowly.mjs", skillPath: "/SKILL.md" };
       },
       preparedFor: (operationId) => x.secrets.preparedFor(operationId),
       keptWorktree: (operationId) => x.secrets.keptStart(operationId),
@@ -718,6 +718,68 @@ test("the user's Start again on a used directory card is told to switch to a wor
   // Over RPC only the message travels: the code goes with it, for the client to show its own text.
   expect((codedError(failed) as Error).message).toMatch(/^NEEDS_WORKTREE: /);
   expect(codedError(new Error("plain"))).toEqual(new Error("plain"));
+});
+
+test("the drawer's Start moves an owned, never-used directory card to a new worktree before the session is prepared (D1)", async () => {
+  const x = await setup();
+  await x.card("c", { ownsWorkspace: true });
+  const prepared = await x.starter.prepareStart("c", "session-1", x.paseo);
+  // The session is prepared for, and is to be created in, the new worktree; the directory workspace is archived.
+  expect(prepared).toMatchObject({ workspaceId: "created-1", agentId: expect.any(String), instructions: "INSTRUCTIONS c" });
+  expect(x.createdWorkspaces).toHaveLength(1);
+  expect(x.createdWorkspaces[0].source).toMatchObject({ kind: "worktree", cwd: x.a, action: "branch-off", refName: "refs/heads/main" });
+  expect(x.archived).toEqual(["ws-c"]);
+  const task = (await x.store.read()).tasks.find((t) => t.id === "c")!;
+  expect(task).toMatchObject({ workspaceId: "created-1", ownsWorkspace: true, baseRef: "refs/heads/main" });
+  expect(task.previousWorkspaces).toEqual([expect.objectContaining({ id: "ws-c", kind: "directory" })]);
+  const moved = (await x.store.read()).events.filter((e) => e.taskId === "c" && e.action === "workspace_switched").at(-1);
+  expect(moved).toMatchObject({ actor: "human", note: `directory → worktree ${x.createdWorkspaces[0].source.branchName}` });
+  // The client creates the session; the move itself starts none.
+  expect(x.createdSessions).toEqual([]);
+  // The client retries the same operation after a lost response: the same worktree and the same prepared session.
+  const again = await x.starter.prepareStart("c", "session-1", x.paseo);
+  expect(again).toMatchObject({ workspaceId: "created-1", agentId: prepared.agentId });
+  expect(x.createdWorkspaces).toHaveLength(1);
+});
+
+test("the drawer's Start keeps a linked, used, switched, not-owned or worktree card where it is, without an error", async () => {
+  const x = await setup();
+  await x.card("old"); // not created by Flowly for the card
+  await x.card("used", { ownsWorkspace: true });
+  x.session("gone", "ws-used", new Date().toISOString());
+  await x.card("live", { ownsWorkspace: true });
+  x.session("running", "ws-live");
+  await x.card("switched", { ownsWorkspace: true, previousWorkspaces: [{ id: "w0", kind: "worktree", directory: "/x", switchedAt: new Date().toISOString() }] });
+  await x.card("tree", { ownsWorkspace: true }, "worktree");
+  for (const taskId of ["old", "used", "live", "switched", "tree"])
+    expect((await x.starter.prepareStart(taskId, `session-${taskId}`, x.paseo)).workspaceId, taskId).toBe(`ws-${taskId}`);
+  await x.store.mutate((board) => {
+    board.projects[0].links = [{ name: "a", target: x.a }];
+  });
+  await x.card("linked", { ownsWorkspace: true });
+  expect((await x.starter.prepareStart("linked", "session-linked", x.paseo)).workspaceId).toBe("ws-linked");
+  expect(x.createdWorkspaces).toEqual([]);
+  expect(x.archived).toEqual([]);
+  expect((await x.store.read()).events.filter((e) => e.action === "workspace_switched")).toEqual([]);
+});
+
+test("the drawer's Start shows a failed worktree create as an error, prepares no session and never falls back to the directory", async () => {
+  const x = await setup();
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await x.card("c", { ownsWorkspace: true });
+  x.hooks.lostCreates = 1;
+  const failed = await x.starter.prepareStart("c", "session-1", x.paseo).catch((e: unknown) => e);
+  expect(toolFailure(failed).code).toBe("START_FAILED");
+  expect(logged).toHaveBeenCalledWith("Flowly start_card worktree not created:", expect.stringContaining("c"), "socket closed");
+  // Nothing was prepared, so the client has no session id to create.
+  expect(await x.secrets.preparedFor("session-1")).toBeNull();
+  expect((await x.store.read()).tasks.find((t) => t.id === "c")!.workspaceId).toBe("ws-c");
+  expect(x.archived).toEqual([]);
+  // A project root that cannot make a worktree is refused too, not started in the directory.
+  await x.store.updateProject({ id: "p", revision: 1, baseRef: "origin/missing" });
+  await x.card("d", { ownsWorkspace: true });
+  expect(toolFailure(await x.starter.prepareStart("d", "session-d", x.paseo).catch((e: unknown) => e)).code).toBe("NEEDS_WORKTREE");
+  expect((await x.store.read()).tasks.find((t) => t.id === "d")!.workspaceId).toBe("ws-d");
 });
 
 test("the user's Start again counts a closed session as the card's, as a running or idle one; an archived one does not (ruling, Noah 2026-11-09)", async () => {

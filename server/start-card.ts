@@ -10,7 +10,7 @@ import { absoluteTarget } from "../shared/artifacts";
 import { planApproved, planOf, suggestPlanAwareMode } from "../shared/plans";
 import { defaultDeliveryMode, resolveDeliveryMode, type DeliveryMode } from "../shared/delivery-mode";
 import { parseTemplate, promptState, renderStartPrompt } from "../shared/start-prompt";
-import { startCardInputSchema, type StartCardInput, type StartCardResult, type ToolPreparation, type WorktreeBase } from "../shared/tools";
+import { startCardInputSchema, type SessionPreparation, type StartCardInput, type StartCardResult, type ToolPreparation, type WorktreeBase } from "../shared/tools";
 import type { AgentCards, CardCaller } from "./agent-cards";
 import type { ConnectorService } from "./connectors/service";
 import type { ExternalRef } from "../shared/connectors";
@@ -239,8 +239,11 @@ async function restoreOnce(store: BoardStore, recovery: WorkspaceRecovery, paseo
 }
 
 export type StarterDeps = {
-  /** `ToolServer.prepareSession`: card context, MCP credential and the prepared session id for this operation. */
-  prepare: (taskId: string, operationId: string, paseo: PaseoApi) => Promise<ToolPreparation>;
+  /**
+   * `ToolServer.prepareSession`: card context, MCP credential and the prepared session id for this operation, and the
+   * card's workspace it was prepared for.
+   */
+  prepare: (taskId: string, operationId: string, paseo: PaseoApi) => Promise<ToolPreparation & { workspaceId: string }>;
   /** The identity an earlier `prepare` stored for this operation, or null. */
   preparedFor: (operationId: string) => Promise<{ agentId: string; taskId: string; workspaceId: string } | null>;
   /** The worktree request kept for this operation (`ToolSecrets.keptStart`), or null. */
@@ -274,19 +277,93 @@ export class CardStarter {
 
   start(caller: CardCaller, raw: StartCardInput | unknown, paseo: PaseoApi): Promise<StartCardResult> {
     const input = startCardInputSchema.parse(raw);
+    return this.queue(caller.projectId, () => this.run(caller, input, paseo));
+  }
+
+  /**
+   * The drawer's Start session (`tools.prepare-session` with `moveToWorktree`; START-CARD-SPEC §4.4, D1): an owned,
+   * never-used directory card first moves to a new worktree as flowly_start_card moves it (§4), then the session is
+   * prepared where the card now is. A card that cannot move starts where it is, without an error; a failed move is an
+   * error and prepares nothing. The client creates the session in the returned `workspaceId`.
+   */
+  async prepareStart(taskId: string, operationId: string, paseo: PaseoApi): Promise<SessionPreparation> {
+    const card = (await this.store.read()).tasks.find((t) => t.id === taskId);
+    if (!card) throw new ToolError("RESOURCE_UNAVAILABLE", "Task not found.");
+    const warnings = await this.queue(card.projectId, () => this.placeForStart(taskId, operationId, paseo));
+    const prepared = await this.deps.prepare(taskId, operationId, paseo);
+    return { ...prepared, ...(warnings.length ? { warnings } : {}) };
+  }
+
+  /** Runs `job` after the starts already queued in the project's root (one at a time per root). */
+  private queue<T>(projectId: string, job: () => Promise<T>): Promise<T> {
     const queued = this.routing.then(async () => {
-      const project = (await this.store.read()).projects.find((p) => p.id === caller.projectId);
-      const key = project?.primaryPath ?? `project:${caller.projectId}`;
-      const job = (this.chains.get(key) ?? Promise.resolve()).then(() => this.run(caller, input, paseo));
-      const tail = job.catch(() => undefined);
+      const project = (await this.store.read()).projects.find((p) => p.id === projectId);
+      const key = project?.primaryPath ?? `project:${projectId}`;
+      const run = (this.chains.get(key) ?? Promise.resolve()).then(job);
+      const tail = run.catch(() => undefined);
       this.chains.set(key, tail);
       void tail.then(() => {
         if (this.chains.get(key) === tail) this.chains.delete(key);
       });
-      return { job };
+      return { run };
     });
     this.routing = queued.catch(() => undefined);
-    return queued.then(({ job }) => job);
+    return queued.then(({ run }) => run);
+  }
+
+  /**
+   * Moves the card for the drawer's Start when §4 would move it for flowly_start_card; otherwise leaves it as it is,
+   * for the session preparation to accept or refuse. Returns the move's warnings.
+   */
+  private async placeForStart(taskId: string, clientOperation: string, paseo: PaseoApi): Promise<string[]> {
+    const board = await this.store.read();
+    const task = board.tasks.find((t) => t.id === taskId);
+    if (!task || task.archivedAt || finished(task.status)) return [];
+    const project = board.projects.find((p) => p.id === task.projectId);
+    if (!project || project.archivedAt) return [];
+    const workspace = await paseo.workspaces.ref(task.workspaceId).refresh().catch(() => null);
+    if (!workspace || workspace.archivingAt) return [];
+    let sessions: Awaited<ReturnType<typeof workspaceSessions>>;
+    try {
+      sessions = await workspaceSessions(paseo, task.workspaceId, true);
+    } catch (e) {
+      logFailure("Flowly start session workspace sessions not read:", e, `card ${task.id}`);
+      throw new ToolError("START_FAILED", `Flowly could not read the sessions of the card's workspace, so it could not tell whether the card moves to a worktree: ${errorText(e)}`);
+    }
+    if (this.placement(task, project, workspace, sessions) !== "move") return [];
+    const caller: CardCaller = { agentId: "user", projectId: project.id, human: true };
+    // Its own key: a retry of the same client operation sends the identical worktree request (§4.1).
+    const operationId = `start-session:${digest(JSON.stringify([task.id, clientOperation]))}`;
+    return (await this.moveToWorktree(caller, task, project, board, workspace, operationId, undefined, paseo)).warnings;
+  }
+
+  /**
+   * Where a start runs (§4): a worktree card or a linked-root project's card stays; an owned, never-switched directory
+   * card whose workspace never had a session moves to a new worktree; any other directory card cannot move.
+   */
+  private placement(task: Task, project: Project, workspace: Workspace, sessions: unknown[]): "stay" | "move" | "refuse" {
+    if (workspace.workspaceKind === "worktree" || project.links?.length) return "stay";
+    const owned = task.ownsWorkspace === true && !task.previousWorkspaces?.length && !task.switch;
+    return owned && !sessions.length ? "move" : "refuse";
+  }
+
+  /** Makes the worktree request and moves the card to it (§4.1–4.3); the warnings and base the result reports. */
+  private async moveToWorktree(
+    caller: CardCaller,
+    task: Task,
+    project: Project,
+    board: Board,
+    workspace: Workspace,
+    operationId: string,
+    explicit: string | undefined,
+    paseo: PaseoApi,
+  ) {
+    const request = await this.worktreeRequest(caller, task, project, board, operationId, explicit, paseo);
+    const moved = await this.toWorktree(caller, task, project, workspace, request, operationId, paseo);
+    const warnings = [...(request.base?.warnings ?? []), ...moved.warnings];
+    if (request.source.action === "checkout" && explicit !== undefined)
+      warnings.push(`baseRef was ignored: the card's Linear branch ${request.source.refName} was checked out.`);
+    return { workspaceId: moved.workspaceId, warnings, base: worktreeBaseOf(request) };
   }
 
   private async run(caller: CardCaller, input: ReturnType<typeof startCardInputSchema.parse>, paseo: PaseoApi): Promise<StartCardResult> {
@@ -330,17 +407,15 @@ export class CardStarter {
     if (live.length)
       throw new ToolError("CARD_HAS_SESSION", `The card already has a live session (${live[0].id}). Send it instructions instead of starting another.`);
     // Where the session runs (§4).
-    const move = workspace.workspaceKind !== "worktree" && !project.links?.length;
-    if (move) {
-      const owned = task.ownsWorkspace === true && !task.previousWorkspaces?.length && !task.switch;
-      if (!owned || sessions.length)
-        throw new ToolError(
-          "NEEDS_WORKTREE",
-          caller.human
-            ? "This card's folder already had sessions, or Flowly did not create it for the card. Use Switch to worktree on the card, then start again."
-            : "The card works in a directory workspace that already had sessions or that Flowly did not create for it. Ask the user to switch the card to a worktree, then start it.",
-        );
-    }
+    const placement = this.placement(task, project, workspace, sessions);
+    if (placement === "refuse")
+      throw new ToolError(
+        "NEEDS_WORKTREE",
+        caller.human
+          ? "This card's folder already had sessions, or Flowly did not create it for the card. Use Switch to worktree on the card, then start again."
+          : "The card works in a directory workspace that already had sessions or that Flowly did not create for it. Ask the user to switch the card to a worktree, then start it.",
+      );
+    const move = placement === "move";
     const release = caller.human ? () => undefined : this.cards.reserve(caller.agentId, caller.dispatcher);
     try {
       const defaults = await this.model(project, board);
@@ -356,13 +431,10 @@ export class CardStarter {
       let base: WorktreeBase | undefined;
       // After the limit and the model, so a refused start makes no branch and keeps no request.
       if (move) {
-        const request = await this.worktreeRequest(caller, task, project, board, operationId, input.baseRef, paseo);
-        const moved = await this.toWorktree(caller, task, project, workspace, request, operationId, paseo);
+        const moved = await this.moveToWorktree(caller, task, project, board, workspace, operationId, input.baseRef, paseo);
         workspaceId = moved.workspaceId;
-        warnings.push(...(request.base?.warnings ?? []), ...moved.warnings);
-        base = worktreeBaseOf(request);
-        if (request.source.action === "checkout" && input.baseRef !== undefined)
-          warnings.push(`baseRef was ignored: the card's Linear branch ${request.source.refName} was checked out.`);
+        warnings.push(...moved.warnings);
+        base = moved.base;
       } else {
         // A retry after the session failed to start: the card already moved to the worktree this operation made.
         const kept = keptRequestSchema.safeParse(await this.deps.keptWorktree(operationId).catch(() => null));

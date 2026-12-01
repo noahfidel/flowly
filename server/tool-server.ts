@@ -926,8 +926,8 @@ export class ToolServer {
           "SESSION_MISMATCH",
           "Prepared agent ID now belongs to an unavailable/different session.",
         );
-      // The session_open hook adds the MCP server when the session opens.
-      return this.prepare(identity, ctx.context, "launch-mcp");
+      // The session_open hook adds the MCP server when the session opens; it is created in this workspace.
+      return { ...(await this.prepare(identity, ctx.context, "launch-mcp")), workspaceId: task.workspaceId };
     });
     this.preparation = job.then(
       () => undefined,
