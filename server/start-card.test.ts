@@ -782,6 +782,19 @@ test("the drawer's Start shows a failed worktree create as an error, prepares no
   expect((await x.store.read()).tasks.find((t) => t.id === "d")!.workspaceId).toBe("ws-d");
 });
 
+test("the user's Start on a root that cannot make a worktree is refused for the user, with no workspace or session created (ruling 2026-12-01)", async () => {
+  const x = await setup();
+  await x.store.updateProject({ id: "p", revision: 1, baseRef: "origin/missing" });
+  await x.card("d", { ownsWorkspace: true });
+  const failed = await x.starter.prepareStart("d", "session-d", x.paseo).catch((e: unknown) => e);
+  expect(toolFailure(failed).code).toBe("NEEDS_WORKTREE");
+  expect(toolFailure(failed).message).toMatch(/^Flowly cannot make a worktree for this project: /);
+  expect(await x.secrets.preparedFor("session-d")).toBeNull();
+  expect(x.createdSessions).toEqual([]);
+  expect(x.archived).toEqual([]);
+  expect((await x.store.read()).tasks.find((t) => t.id === "d")!.workspaceId).toBe("ws-d");
+});
+
 test("the drawer's Start fails when the card's workspace cannot be read or is gone, and prepares nothing", async () => {
   const x = await setup();
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);

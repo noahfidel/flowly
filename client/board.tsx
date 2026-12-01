@@ -426,7 +426,7 @@ function BoardContent(
     // `idea`: Start session prefilled from an idea on the Ideas page (IDEAS-SPEC §6.3).
     [startRequest, setStartRequest] = useState<{ taskId: string; key: string; idea?: Idea } | null>(null),
     // A switch ended on the board: that card's drawer opens New session once it shows the new workspace.
-    [switchStart, setSwitchStart] = useState<{ taskId: string; key: string; from: string } | null>(null),
+    [switchStart, setSwitchStart] = useState<{ taskId: string; key: string; to: string } | null>(null),
     [mobileStatus, setMobileStatus] = useState<Status>("todo"),
     // Phones: a lane chosen from the status chooser fades in; a swiped one is already on screen (UI-UX-SPEC §5).
     [lanePick, setLanePick] = useState(0),
@@ -463,6 +463,7 @@ function BoardContent(
     if (next) perfMark("task-form.open");
     setTaskFormState(next);
   });
+  const consumeSwitchStart = useStableCallback((key: string) => setSwitchStart((current) => (current?.key === key ? null : current)));
   const mutationLock = useRef(false);
   // The drawer and dock widths are remembered (board-view settings): restored once.
   const widthsRestored = useRef(false);
@@ -2510,8 +2511,8 @@ function BoardContent(
           startRequest?.taskId === drawer.item.task.id ? startRequest.key : undefined
         }
         startIdea={startRequest?.taskId === drawer.item.task.id ? startRequest.idea : undefined}
-        switchNewSession={switchStart?.taskId === drawer.item.task.id ? { key: switchStart.key, from: switchStart.from } : undefined}
-        onSwitchNewSessionConsumed={(key) => setSwitchStart((current) => (current?.key === key ? null : current))}
+        switchNewSession={switchStart?.taskId === drawer.item.task.id ? { key: switchStart.key, to: switchStart.to } : undefined}
+        onSwitchNewSessionConsumed={consumeSwitchStart}
         onAllIdeas={showCardIdeas}
         guardrails={features.memory && drawer.item.project.memory !== false}
         autoReview={projectAutoReview({ groups: projected?.groups ?? noGroups }, drawer.item.project).enabled}
@@ -3541,7 +3542,7 @@ function BoardContent(
               refresh();
               // The flow ends in New session in its new workspace; the drawer waits until the card shows it (§14, D2).
               setTask(switchTask.id);
-              setSwitchStart({ taskId: switchTask.id, key: `switch-${Date.now()}`, from: switchTask.workspaceId });
+              setSwitchStart({ taskId: switchTask.id, key: `switch-${Date.now()}`, to: result.workspaceId });
             }}
           />
         )}

@@ -39,19 +39,20 @@ export function switchConfirmable(input: { blocked: boolean; busy: boolean; plac
 
 /**
  * After a successful switch New session opens only once the card shows its new workspace (WORKSPACE-SWITCH-SPEC §14):
- * `from` is the workspace it left. "wait" until the drawer's workspace, context (not a kept pre-switch one) and
+ * `to` is the workspace it moved to (from the switch result, so a refresh during the old one's archive cannot hide the
+ * change). "wait" until the drawer's workspace, context (not a kept pre-switch one) and
  * start inputs have all resolved for the new workspace; "drop" when it resolved as unavailable, so the form does not
  * pop up later.
  */
 export function startAfterSwitch(input: {
-  from: string;
+  to: string;
   workspaceId: string;
   workspaceRead: boolean;
   contextSettled: boolean;
   available: boolean;
   startReady: boolean;
 }): "open" | "wait" | "drop" {
-  if (input.workspaceId === input.from || !input.workspaceRead || !input.contextSettled) return "wait";
+  if (input.workspaceId !== input.to || !input.workspaceRead || !input.contextSettled) return "wait";
   if (!input.available) return "drop";
   return input.startReady ? "open" : "wait";
 }

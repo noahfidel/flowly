@@ -422,6 +422,21 @@ test("a switch clears the card's suggested next moves, which were written for th
   expect(await open()).toBeNull();
 });
 
+test("a switch to local clears the card's suggested next moves too", async () => {
+  const x = await fixture();
+  const first = await x.service.run({ id: "t", revision: 3, operationId: "op1", direction: "to_worktree", branchName: "kanban/l" }, x.paseo);
+  x.agents.length = 0;
+  await x.store.mutate((b) => {
+    x.store.event(b, { taskId: "t", agentId: "a1", actor: "agent", action: "next_moves_suggested", note: "Run the plan", moves: [{ label: "Run the plan", prompt: "Run the plan" }] });
+  });
+  const open = async () => openNextMoves((await x.store.read()).events, "a1");
+  expect(await open()).not.toBeNull();
+  const task = await card(x.store);
+  await x.service.run({ id: "t", revision: task.revision, operationId: "op-back", direction: "to_local", uncommitted: "discard" }, x.paseo);
+  expect((await card(x.store)).workspaceId).not.toBe(first.workspaceId);
+  expect(await open()).toBeNull();
+});
+
 test("a switch run that throws is logged with the card id in the context and rethrown", async () => {
   const x = await fixture({ agentStatus: "running" });
   vi.mocked(logFailure).mockClear();

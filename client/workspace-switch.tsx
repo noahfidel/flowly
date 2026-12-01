@@ -12,7 +12,7 @@ import { t, tn } from "../shared/i18n";
 import { blockerNotice, keepSwitchCheck, switchConfirmable, type SwitchDirection } from "./workspace-switch-logic";
 
 export type { SwitchDirection };
-export type SwitchDone = { text: string; warnings: string[] };
+export type SwitchDone = { text: string; warnings: string[]; workspaceId: string };
 
 const operationId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -240,6 +240,7 @@ export function SwitchModal({
           ? t("Card moved to worktree {branch}. Start a session to continue.", { branch: result.branch || "" })
           : t("Card moved to the main checkout. Start a session to continue."),
         warnings: result.warnings,
+        workspaceId: result.workspaceId,
       });
     } catch (e) {
       setError(message(e));

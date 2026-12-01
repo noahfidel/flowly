@@ -196,7 +196,7 @@ function TaskDrawerView({
   /** With startRequest: prefill Start session from this idea (the Ideas page's "Do it in a new session"). */
   startIdea?: Idea;
   /** A switch just ended on the board: open New session once the card shows its new workspace (`from` is the one it left). */
-  switchNewSession?: { key: string; from: string };
+  switchNewSession?: { key: string; to: string };
   /** The drawer took the switchNewSession marker; the board clears it so a reopened drawer does not take it again. */
   onSwitchNewSessionConsumed?(key: string): void;
   /** Opens the project Ideas page showing only this card (IDEAS-INBOX-SPEC §5). */
@@ -537,12 +537,12 @@ function TaskDrawerView({
   useEffect(() => {
     if (!switchNewSession || consumedSwitchStart.current === switchNewSession.key) return;
     consumedSwitchStart.current = switchNewSession.key;
-    setAfterSwitch(switchNewSession.from);
+    setAfterSwitch(switchNewSession.to);
     onSwitchNewSessionConsumed?.(switchNewSession.key);
   }, [switchNewSession]);
   const afterSwitchStep = afterSwitch
     ? startAfterSwitch({
-        from: afterSwitch,
+        to: afterSwitch,
         workspaceId: task.workspaceId,
         workspaceRead: !!workspace.data && !workspace.isError,
         contextSettled: scope.isSuccess && !scope.isPlaceholderData,
@@ -1506,7 +1506,7 @@ function TaskDrawerView({
           toast.show(result.text, { variant: "success" });
           for (const warning of result.warnings) toast.show(warning, { variant: "warning" });
           // The flow ends in New session once the card shows its new workspace; nothing is sent (§14, D2).
-          setAfterSwitch(task.workspaceId);
+          setAfterSwitch(result.workspaceId);
           refreshAll();
         }}
       />

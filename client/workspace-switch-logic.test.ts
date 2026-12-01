@@ -61,7 +61,7 @@ describe("switchConfirmable", () => {
 });
 
 describe("startAfterSwitch", () => {
-  const ready = { from: "w-old", workspaceId: "w-new", workspaceRead: true, contextSettled: true, available: true, startReady: true };
+  const ready = { to: "w-new", workspaceId: "w-new", workspaceRead: true, contextSettled: true, available: true, startReady: true };
   test("opens once the new workspace, its context and the start inputs have resolved", () => {
     expect(startAfterSwitch(ready)).toBe("open");
   });
@@ -70,6 +70,10 @@ describe("startAfterSwitch", () => {
     expect(startAfterSwitch({ ...ready, workspaceRead: false })).toBe("wait");
     expect(startAfterSwitch({ ...ready, contextSettled: false })).toBe("wait");
     expect(startAfterSwitch({ ...ready, startReady: false })).toBe("wait");
+  });
+  test("opens when the card already showed the new workspace at success time", () => {
+    // The server writes the new id before archiving the old workspace, so a refresh may land first.
+    expect(startAfterSwitch({ ...ready, workspaceId: "w-new", to: "w-new" })).toBe("open");
   });
   test("drops the pending start when the new workspace resolved unavailable", () => {
     expect(startAfterSwitch({ ...ready, available: false })).toBe("drop");

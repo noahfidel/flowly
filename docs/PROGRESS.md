@@ -4,10 +4,10 @@
 
 - Root causes (card "Email the data team a Suggestions digest"): (1) the Switch dialog's blockers only disabled the button, with no notice, and its check refetched on every card revision, so it could sit on "Checking…"; the board ⋯ menu entry had been removed in 5ba707a, leaving the board's `SwitchModal` dead; (2) the "now switched" message was the card agent's own suggested next move, picked by the user and sent to the old session; (3) the board/drawer Start created the session in the card's directory workspace and skipped `CardStarter`'s move to a worktree, so a `flowly_create_card` card started on the main checkout.
 - Rulings (Noah, 2026-12-01): D1 the user's Start moves an owned, never-used directory card to a worktree like `flowly_start_card`; D2 after a switch the dialog opens New session in the new workspace, nothing auto-sent.
-- Start path: `server/start-card.ts` `prepareSession` and `client/session-create.tsx` (START-CARD-SPEC §3.1, §4).
+- Start path: `server/start-card.ts` `prepareStart` and `client/session-create.tsx` (START-CARD-SPEC §3.1, §4).
 - Switch: `client/workspace-switch.tsx` (blocker notice, `placeholderData` keeps the last check), `client/workspace-switch-logic.ts` (`switchOffered`, shared by the drawer and the board ⋯ menu, `blockerNotice`), `client/card-menu.ts` (item restored), drawer and board open New session on success; `server/workspace-switch.ts` clears the card's open next moves in both store writes and logs a thrown run with `logFailure`; the Flowly skill (`server/skill-source.ts`, `skills/flowly/SKILL.md`) says never to suggest a next move claiming the switch already happened.
 - Specs: WORKSPACE-SWITCH-SPEC §0, §3.1, §14; START-CARD-SPEC §3.1, §4.
-- Onboarding: no tip or tour change (a restored menu entry and a follow-on dialog). Telemetry: no field. i18n: one string, "Can't switch: {reasons}".
+- Onboarding: no tip or tour change (a restored menu entry and a follow-on dialog). Telemetry: no field. i18n: two strings, "Can't switch: {reasons}" and "Switched, but the new workspace is not available yet.".
 - Tests: `server/workspace-switch.test.ts` (next moves cleared, thrown run logged), `client/card-menu.test.ts`, `client/workspace-switch-logic.test.ts`, `server/start-card.test.ts`.
 
 ## New branch defaults to the Linear issue's branch (branch `kanban/new-card-form-default-new-branch-to-the-3e9f2d`) — 2026-11-30

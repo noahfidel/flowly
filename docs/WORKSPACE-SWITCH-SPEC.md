@@ -80,7 +80,7 @@ The dialog updates when the handover arrives. A switch without a handover is all
   - **Copied**: "All uncommitted changes of the main checkout: {n} files ({m} new)". The list is folded. The main checkout is not changed.
   - **Handover**: as in §2.2.
   - **Old workspace**: "Archives the current workspace and its {n} sessions." (only its sessions when the card does not own it, §3.3 step 8)
-  - Blockers and warnings (§3.2); **Switch** is disabled while a blocker remains, and a notice "Can't switch: {reasons}" under the rows says why (the red rows alone are not enough). A refetch for a newer card revision keeps the last answer on screen: no flicker back to "Checking…" and no disabled button while it runs.
+  - Blockers and warnings (§3.2); **Switch** is disabled while a blocker remains, and a notice "Can't switch: {reasons}" under the rows says why (the red rows alone are not enough). A refetch for a newer card revision keeps the last answer on screen: no flicker back to "Checking…". Switch waits for a settled check: it is disabled while the check refetches or an older answer is shown, so a press never confirms a stale answer.
   - On success the dialog closes and New session opens for the card in its new workspace (D2); the next moves of the card's earlier session are cleared (event `next_moves_suggested` with an empty list per session that had open ones).
 
 ### 3.2 Preflight `tasks.switch-check({ id, direction: "to_worktree" })`
