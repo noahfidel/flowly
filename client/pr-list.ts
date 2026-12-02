@@ -11,25 +11,27 @@ export type PrSectionId = "open" | "reviewing" | "closed" | "unknown";
 export type PrSection = { id: PrSectionId; rows: PrListRow[] };
 
 /**
- * The chip's counts (§2.1, D12, D20): the overview's per-card `prs` (visible), `prsHidden` and `prsMine` (the visible
- * ones the menu's last read found to be the user's) over the live cards of the projects the board shows.
+ * The chip's counts (§2.1, D12, D20, D28): the distinct PR identities in the overview's per-card `prKeys` (visible),
+ * `prHiddenKeys` and `prMineKeys` (the visible ones the menu's last read found to be the user's) over the live cards of the
+ * projects the board shows, so a PR on several cards counts once.
  */
 export function prCount(
   projects: readonly { id: string }[],
   tasks: readonly { id: string; projectId: string; archivedAt: string | null }[],
-  facts: ReadonlyMap<string, { prs: number; prsHidden?: number; prsMine?: number }>,
+  facts: ReadonlyMap<string, { prKeys?: readonly string[]; prHiddenKeys?: readonly string[]; prMineKeys?: readonly string[] }>,
 ): { shown: number; hidden: number; mine: number } {
   const ids = new Set(projects.map((p) => p.id));
-  let shown = 0,
-    hidden = 0,
-    mine = 0;
+  const shown = new Set<string>(),
+    hidden = new Set<string>(),
+    mine = new Set<string>();
   for (const t of tasks)
     if (!t.archivedAt && ids.has(t.projectId)) {
-      shown += facts.get(t.id)?.prs ?? 0;
-      hidden += facts.get(t.id)?.prsHidden ?? 0;
-      mine += facts.get(t.id)?.prsMine ?? 0;
+      const f = facts.get(t.id);
+      f?.prKeys?.forEach((k) => shown.add(k));
+      f?.prHiddenKeys?.forEach((k) => hidden.add(k));
+      f?.prMineKeys?.forEach((k) => mine.add(k));
     }
-  return { shown, hidden, mine };
+  return { shown: shown.size, hidden: hidden.size, mine: mine.size };
 }
 
 /**
@@ -48,17 +50,27 @@ export function prChipText(prs: number, mine: number): { text: string; mine: str
 // Board lane order, furthest along first (D5); a card no longer on the board sorts last.
 const laneRank: Partial<Record<Status, number>> = { integrated: 0, committed: 1, in_review: 2, test: 3, development: 4, design: 5, blocked: 6, todo: 7, backlog: 8 };
 const rankOf = (status: Status | undefined) => (status ? laneRank[status] ?? 9 : 10);
+/** A row's rank is its furthest-along card's (D5, D28). */
+const rowRank = (r: PrListRow, statusOf: (taskId: string) => Status | undefined) => Math.min(10, ...r.cards.map((c) => rankOf(statusOf(c.taskId))));
 const baseSectionOf = (r: PrListRow): PrSectionId => (r.kind === "review" ? "reviewing" : r.state === "merged" || r.state === "closed" ? "closed" : "open");
 const sectionOrder: PrSectionId[] = ["open", "reviewing", "closed", "unknown"];
 
 /** The hidden view's rows (D14): the hidden ones, newest PR first. */
 export function hiddenPrRows(rows: readonly PrListRow[]): PrListRow[] {
-  return rows.filter((r) => r.hidden).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.taskId.localeCompare(b.taskId) || a.url.localeCompare(b.url));
+  return rows.filter((r) => r.hidden).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.key.localeCompare(b.key) || a.url.localeCompare(b.url));
+}
+
+/** A row's cards (D28) in board lane order, furthest along first; board card order breaks ties, cards no longer on the board last. */
+export function prRowCards(row: PrListRow, statusOf: (taskId: string) => Status | undefined): PrListRow["cards"] {
+  return row.cards
+    .map((card, i) => ({ card, i, rank: rankOf(statusOf(card.taskId)) }))
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .map((x) => x.card);
 }
 
 /**
  * Open (Open, Draft or unknown), Reviewing (PR review cards), Merged or closed; each only with rows, hidden ones left out
- * (D5, D14). With `mine` on (D15, D17): own PRs only in Open and Merged or closed, review rows dropped, and PRs whose
+ * (D5, D14). A row ranks by its furthest-along card (D28). With `mine` on (D15, D17): own PRs only in Open and Merged or closed, review rows dropped, and PRs whose
  * author is not known in a last "unknown" section; PRs known to be someone else's are left out.
  */
 export function prSections(allRows: readonly PrListRow[], statusOf: (taskId: string) => Status | undefined, options: { mine?: boolean } = {}): PrSection[] {
@@ -66,9 +78,9 @@ export function prSections(allRows: readonly PrListRow[], statusOf: (taskId: str
   const sectionOf = (r: PrListRow): PrSectionId => (options.mine && r.mine === null ? "unknown" : baseSectionOf(r));
   const sorted = [...rows].sort(
     (a, b) =>
-      rankOf(statusOf(a.taskId)) - rankOf(statusOf(b.taskId)) ||
+      rowRank(a, statusOf) - rowRank(b, statusOf) ||
       b.createdAt.localeCompare(a.createdAt) ||
-      a.taskId.localeCompare(b.taskId) ||
+      a.key.localeCompare(b.key) ||
       a.url.localeCompare(b.url),
   );
   return sectionOrder.flatMap((id) => {
@@ -122,9 +134,29 @@ export function prStateCue(state: PrState): { icon: (typeof stateCues)[Exclude<P
 /**
  * `state · author · project · owner/repo · card · lane` (§2.3, D27): the state word first (`where.state`, already translated, "" when unknown),
  * the author's login when known, the project only when several are shown, the repo when known, no card on a review row. Unknown parts are left out.
+ * With several cards (D28): `state · author · owner/repo · ` then each card as `project · card · lane` (project only when given), joined by ", ",
+ * in the order given (the caller passes `prRowCards` order); every card is named, a review card too.
  */
-export function prRowSubtext(row: PrListRow, where: { card: string; lane: string; project?: string; state: string }): string {
-  return [where.state, row.author, where.project ?? "", row.repo, row.kind === "review" ? "" : where.card, where.lane].filter(Boolean).join(" · ");
+export function prRowSubtext(row: PrListRow, where: { cards: readonly { card: string; lane: string; project?: string }[]; state: string }): string {
+  if (where.cards.length <= 1) {
+    const one = where.cards[0] ?? { card: "", lane: "" };
+    return [where.state, row.author, one.project ?? "", row.repo, row.kind === "review" ? "" : one.card, one.lane].filter(Boolean).join(" · ");
+  }
+  const list = where.cards.map((c) => [c.project ?? "", c.card, c.lane].filter(Boolean).join(" · ")).filter(Boolean).join(", ");
+  return [where.state, row.author, row.repo, list].filter(Boolean).join(" · ");
+}
+
+/** The menu's page: the main list, the Hidden view (D14), or the Cards page of a PR on several cards and the view it came from (D28). */
+export type PrMenuPage = "main" | "hidden" | { cards: string; from: "main" | "hidden" };
+
+/**
+ * The page to keep (D14, D28): a Cards page whose row is no longer listed goes back to the view it came from, and the
+ * Hidden view with nothing hidden to the main list, so neither pops back when its content returns. Unchanged pages are
+ * returned as they are.
+ */
+export function prMenuPage(page: PrMenuPage, rowKeys: ReadonlySet<string>, hidden: number): PrMenuPage {
+  if (typeof page === "object") return rowKeys.has(page.cards) ? page : page.from === "hidden" && hidden > 0 ? "hidden" : "main";
+  return page === "hidden" && hidden === 0 ? "main" : page;
 }
 
 /**

@@ -7,9 +7,8 @@ import { workpadSignal } from "../shared/workpad";
 import { hasOpenNextMoves } from "../shared/next-moves";
 import { faceKey, familyOf } from "../shared/connectors";
 import { overviewCollections, overviewKeys, type OverviewCollection, type OverviewPatch } from "../shared/overview";
-import { hiddenPrKeys } from "../shared/hidden-prs";
 import type { PrMineIndex } from "./pr-menu";
-import { cardPrs, prIsHidden, prMenuCard } from "../shared/pr-rows";
+import { cardPrs, hiddenPrIdentities, prMenuCard, type CardPr } from "../shared/pr-rows";
 import { etagOf } from "./etag";
 import { umbrellaSummary } from "../shared/umbrella";
 
@@ -26,7 +25,9 @@ export function boardOverview(board: Board, mine?: PrMineIndex): BoardOverview {
     if (list) list.push(e); else events.set(e.taskId, [e]);
   }
   const workpads = new Map(board.workpads.map(w => [w.taskId, w]));
-  const hiddenPrs = hiddenPrKeys(board.hiddenPrs);
+  const prRows = cardPrRows(board);
+  // A PR is hidden on every card once any card's link to it is (PR-MENU-SPEC D28).
+  const hiddenPrs = hiddenPrIdentities([...prRows.values()].flatMap(rows => rows.map(row => ({ row }))), board.hiddenPrs);
   const cards = board.tasks.map(task => {
     const own = events.get(task.id) || [];
     const actors = [...new Set(own.flatMap(e => e.agentId ? [e.agentId] : []))];
@@ -65,23 +66,41 @@ export function boardOverview(board: Board, mine?: PrMineIndex): BoardOverview {
       hasExternal: artifacts.some(a => !!a.external),
       hasWorkpad: !!workpad,
       hasNextMoves: hasOpenNextMoves(own),
-      ...prCountsOf(task, artifacts, hiddenPrs, mine),
+      ...prKeysOf(prRows.get(task.id), hiddenPrs, mine),
       sessions,
     };
   });
   return { version: 1, revision: board.revision, groups: [...board.groups].sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt)), projects: board.projects, tasks: board.tasks, links: board.links, attentionDismissals: board.attentionDismissals, cards, projectIdeas: projectIdeaFacts(board), umbrellas: board.umbrellas.map(u => umbrellaSummary(u, board)) };
 }
 
-/** The card's PRs for the board's pull requests menu (PR-MENU-SPEC §3.1); a malformed card counts none instead of breaking the overview. */
-function prCountsOf(task: Board["tasks"][number], artifacts: Board["artifacts"], hiddenPrs: ReadonlySet<string>, mine?: PrMineIndex) {
-  try {
-    const rows = prMenuCard(task) ? cardPrs(task, artifacts) : [];
-    const visible = rows.filter((r) => !prIsHidden(hiddenPrs, task.id, r.url));
-    // "Yours" is what the menu's last read found (PR-MENU-SPEC D20): a known-only lower bound, 0 without an index.
-    return { prs: visible.length, prsHidden: rows.length - visible.length, prsMine: mine ? visible.filter((r) => mine.has(task.id, r.url)).length : 0 };
-  } catch {
-    return { prs: 0, prsHidden: 0, prsMine: 0 };
+const noKeys: string[] = [];
+
+/** Each menu card's PRs (PR-MENU-SPEC §3.1); a malformed card has none instead of breaking the overview. */
+function cardPrRows(board: Board): Map<string, CardPr[]> {
+  const byTask = new Map<string, Board["artifacts"]>();
+  for (const a of board.artifacts) {
+    const list = byTask.get(a.taskId);
+    if (list) list.push(a); else byTask.set(a.taskId, [a]);
   }
+  const out = new Map<string, CardPr[]>();
+  for (const task of board.tasks) {
+    try {
+      if (prMenuCard(task)) out.set(task.id, cardPrs(task, byTask.get(task.id) ?? []));
+    } catch {
+      // Counts none (§3.1).
+    }
+  }
+  return out;
+}
+
+/** The card's PR identities for the chip (§3.1, D12, D20, D28): visible, hidden and visible-and-yours. */
+function prKeysOf(rows: readonly CardPr[] | undefined, hidden: ReadonlySet<string>, mine?: PrMineIndex) {
+  if (!rows?.length) return { prKeys: noKeys, prHiddenKeys: noKeys, prMineKeys: noKeys };
+  const prKeys = rows.filter(r => !hidden.has(r.key)).map(r => r.key);
+  const prHiddenKeys = rows.filter(r => hidden.has(r.key)).map(r => r.key);
+  // "Yours" is what the menu's last read found (PR-MENU-SPEC D20): a known-only lower bound, none without an index.
+  const prMineKeys = mine ? prKeys.filter(k => mine.has(k)) : noKeys;
+  return { prKeys: prKeys.length ? prKeys : noKeys, prHiddenKeys: prHiddenKeys.length ? prHiddenKeys : noKeys, prMineKeys: prMineKeys.length ? prMineKeys : noKeys };
 }
 
 /** Open project-level ideas per project (PROJECT-IDEAS-SPEC §5); a project with none still has an entry. */

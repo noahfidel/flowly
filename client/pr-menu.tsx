@@ -9,13 +9,13 @@ import type { Project, Task } from "../shared/model";
 import type { PrState } from "../shared/pr-rows";
 import { laneName } from "../shared/lanes";
 import * as rpc from "../shared/rpc";
-import { msg, t } from "../shared/i18n";
+import { msg, t, tn } from "../shared/i18n";
 import { Modal } from "./modal";
 import { Button, IconButton, Label, Row, Theme, Toggle, font, noFocusRing, space, touch, useTheme } from "./ui";
 import { stateColors } from "./state-colors";
 import { openQuickLink } from "./quick-links-row";
 import { usePrListQuery } from "./queries";
-import { hiddenPrRows, mineNote, prListRead, prRowSubtext, prRowTitle, prSections, prStateCue, type PrListRow, type PrSectionId } from "./pr-list";
+import { hiddenPrRows, mineNote, prListRead, prMenuPage, prRowCards, prRowSubtext, prRowTitle, prSections, prStateCue, type PrListRow, type PrMenuPage, type PrSectionId } from "./pr-list";
 import { useStableCallback } from "./stable";
 import { useBoardView } from "./board-view";
 import { prMenuClosesOn } from "./shortcuts";
@@ -38,7 +38,13 @@ type WebKeyEvent = {
   stopPropagation(): void;
 };
 
-type ShownRow = { hidden: boolean; key: string; taskId: string; url: string; state: PrState; title: string; detail: string; label: string };
+/** One card of a row (D28), as the Cards page lists it. */
+type ShownCard = { taskId: string; title: string; detail: string };
+/**
+ * A row as shown. `cards` holds every card that references the PR (D28), furthest lane first; a row press opens the only
+ * card, or the Cards page when there are several. Hide and show send the first card and the row's link; the daemon covers every card.
+ */
+type ShownRow = { hidden: boolean; key: string; taskId: string; url: string; state: PrState; title: string; detail: string; label: string; cards: ShownCard[] };
 
 /**
  * The board's pull requests menu (PR-MENU-SPEC §2): the PRs of the cards in the projects the board shows, in three
@@ -70,7 +76,7 @@ export function PrMenu({
   onOpenCard(taskId: string): void;
   /** After a PR was hidden or shown again: refresh the board overview, whose card facts carry the chip's count. */
   onChanged(): void;
-  /** After a list read arrives: refresh only the overview, whose `prsMine` that read may have changed (D20). */
+  /** After a list read arrives: refresh only the overview, whose `prMineKeys` that read may have changed (D20). */
   onListed(): void;
 }) {
   const ids = useMemo(() => projects.slice(0, maxProjects).map((p) => p.id), [projects]);
@@ -102,28 +108,28 @@ export function PrMenu({
     const byTask = new Map(board.current.tasks.map((x) => [x.id, x]));
     const byProject = new Map(board.current.projects.map((p) => [p.id, p]));
     const several = board.current.projects.length > 1;
+    const statusOf = (id: string) => byTask.get(id)?.status;
     const shown = (r: PrListRow): ShownRow => {
-      const card = byTask.get(r.taskId);
-      const project = byProject.get(r.projectId);
-      const cardTitle = card?.title ?? "";
+      const cards = prRowCards(r, statusOf).map((c) => {
+        const card = byTask.get(c.taskId);
+        const project = byProject.get(c.projectId);
+        return { taskId: c.taskId, title: card?.title ?? "", lane: card ? laneName(project, card.status) : "", project: several ? project?.title : undefined };
+      });
+      const first = cards[0] ?? { taskId: "", title: "", lane: "" };
+      const cardTitle = first.title;
       const title = prRowTitle(r, cardTitle);
       const cue = prStateCue(r.state);
       const word = cue ? t(cue.word) : "";
       return {
         hidden: r.hidden,
-        key: `${r.taskId}|${r.artifactId ?? r.kind}|${r.url}`,
-        taskId: r.taskId,
+        key: r.key,
+        taskId: first.taskId,
         url: r.url,
         state: r.state,
         title,
-        detail: prRowSubtext(r, { card: cardTitle, lane: card ? laneName(project, card.status) : "", project: several ? project?.title : undefined, state: word }),
-        label: r.mine === true
-          ? word
-            ? t("Open card {card}: pull request {number} · {state} · your PR", { card: cardTitle, number: r.number, state: word })
-            : t("Open card {card}: pull request {number} · your PR", { card: cardTitle, number: r.number })
-          : word
-            ? t("Open card {card}: pull request {number} · {state}", { card: cardTitle, number: r.number, state: word })
-            : t("Open card {card}: pull request {number}", { card: cardTitle, number: r.number }),
+        detail: prRowSubtext(r, { cards: cards.map((c) => ({ card: c.title, lane: c.lane, project: c.project })), state: word }),
+        label: rowLabel(r, cardTitle, word, cards.length),
+        cards: cards.map((c) => ({ taskId: c.taskId, title: c.title, detail: [c.project ?? "", c.lane].filter(Boolean).join(" · ") })),
       };
     };
     return {
@@ -132,16 +138,20 @@ export function PrMenu({
       note: mine ? mineNote(rows) : null,
     };
   }, [rows, open, mine]);
-  // The Hidden view (D14); it falls back to the main list once nothing is hidden, and starts over on every open.
-  const [page, setView] = useState<"main" | "hidden">("main");
+  // The Hidden view (D14) and the Cards page of a PR on several cards (D28); the Hidden view falls back to the main list
+  // once nothing is hidden, and every page starts over on every open.
+  const [page, setView] = useState<PrMenuPage>("main");
   useEffect(() => {
     if (!open) setView("main");
   }, [open]);
   const showHidden = page === "hidden" && hiddenList.length > 0;
-  // Once nothing is hidden the view starts over, so a later hide does not jump to the Hidden view.
+  const cardsOf = typeof page === "object" ? [...hiddenList, ...sections.flatMap((section) => section.rows)].find((row) => row.key === page.cards) : undefined;
+  const openCards = useStableCallback((row: ShownRow) => setView({ cards: row.key, from: showHidden ? "hidden" : "main" }));
+  // Once nothing is hidden, or the Cards page's row is gone, the page goes back, so it does not pop up again when that returns.
+  const rowKeys = useMemo(() => new Set([...hiddenList, ...sections.flatMap((section) => section.rows)].map((row) => row.key)), [hiddenList, sections]);
   useEffect(() => {
-    if (hiddenList.length === 0) setView((v) => (v === "main" ? v : "main"));
-  }, [hiddenList.length]);
+    setView((v) => prMenuPage(v, rowKeys, hiddenList.length));
+  }, [rowKeys, hiddenList.length]);
   const toast = useToast();
   const queryClient = useQueryClient();
   const hideRpc = useRpc(rpc.hidePr),
@@ -202,11 +212,21 @@ export function PrMenu({
               </View>
             ) : !query.data ? (
               <Label muted size={font.md} selectable={false}>{t("Loading…")}</Label>
+            ) : cardsOf ? (
+              <View style={{ gap: space[1] }}>
+                <Label muted size={font.sm} medium selectable={false}>{cardsOf.title}</Label>
+                {cardsOf.cards.map((card) => (
+                  <PrCardRow key={card.taskId} card={card} onClose={onClose} onOpenCard={onOpenCard} />
+                ))}
+                <View style={{ alignItems: "flex-start", paddingTop: space[1] }}>
+                  <Button quiet small onPress={() => setView(typeof page === "object" && page.from === "hidden" && hiddenList.length > 0 ? "hidden" : "main")}>{t("Back")}</Button>
+                </View>
+              </View>
             ) : showHidden ? (
               <View style={{ gap: space[1] }}>
                 <Label muted size={font.sm} medium selectable={false}>{t("Hidden ({n})", { n: hiddenList.length })}</Label>
                 {hiddenList.map((row) => (
-                  <PrRow key={row.key} row={row} onClose={onClose} onOpenCard={onOpenCard} onToggle={setHidden} disabled={toggling} />
+                  <PrRow key={row.key} row={row} onClose={onClose} onOpenCard={onOpenCard} onCards={openCards} onToggle={setHidden} disabled={toggling} />
                 ))}
                 <View style={{ alignItems: "flex-start", paddingTop: space[1] }}>
                   <Button quiet small onPress={() => setView("main")}>{t("Back")}</Button>
@@ -232,7 +252,7 @@ export function PrMenu({
                   <View key={section.id} style={{ gap: space[1] }}>
                     <Label muted size={font.sm} medium selectable={false}>{t(sectionTitles[section.id])}</Label>
                     {section.rows.map((row) => (
-                      <PrRow key={row.key} row={row} onClose={onClose} onOpenCard={onOpenCard} onToggle={setHidden} disabled={toggling} />
+                      <PrRow key={row.key} row={row} onClose={onClose} onOpenCard={onOpenCard} onCards={openCards} onToggle={setHidden} disabled={toggling} />
                     ))}
                   </View>
                 ))}
@@ -250,7 +270,59 @@ export function PrMenu({
   );
 }
 
-const PrRow = memo(function PrRow({ row, onClose, onOpenCard, onToggle, disabled }: { disabled: boolean; row: ShownRow; onClose(): void; onOpenCard(taskId: string): void; onToggle(row: ShownRow, hide: boolean): void }) {
+/** The row's accessibility label (§2.3): the card and PR for one card; the PR and how many cards reference it for several (D28). */
+function rowLabel(r: PrListRow, cardTitle: string, word: string, cards: number): string {
+  const yours = r.mine === true;
+  if (cards > 1) {
+    const params = { number: r.number, state: word };
+    if (yours)
+      return word
+        ? tn(cards, "Pull request {number} · {state} on {n} card · your PR", "Pull request {number} · {state} on {n} cards · your PR", params)
+        : tn(cards, "Pull request {number} on {n} card · your PR", "Pull request {number} on {n} cards · your PR", params);
+    return word ? tn(cards, "Pull request {number} · {state} on {n} card", "Pull request {number} · {state} on {n} cards", params) : tn(cards, "Pull request {number} on {n} card", "Pull request {number} on {n} cards", params);
+  }
+  return yours
+    ? word
+      ? t("Open card {card}: pull request {number} · {state} · your PR", { card: cardTitle, number: r.number, state: word })
+      : t("Open card {card}: pull request {number} · your PR", { card: cardTitle, number: r.number })
+    : word
+      ? t("Open card {card}: pull request {number} · {state}", { card: cardTitle, number: r.number, state: word })
+      : t("Open card {card}: pull request {number}", { card: cardTitle, number: r.number });
+}
+
+/** One card on the Cards page of a PR on several cards (D28): its title and lane; a press opens it. */
+const PrCardRow = memo(function PrCardRow({ card, onClose, onOpenCard }: { card: ShownCard; onClose(): void; onOpenCard(taskId: string): void }) {
+  return (
+    <Row
+      title={card.title}
+      titleLines={2}
+      detail={card.detail}
+      detailLines={touch ? 3 : 1}
+      label={t("Open card {card}", { card: card.title })}
+      testID={`pr-card-${card.taskId}`}
+      onPress={() => {
+        onClose();
+        onOpenCard(card.taskId);
+      }}
+    />
+  );
+});
+
+const PrRow = memo(function PrRow({
+  row,
+  onClose,
+  onOpenCard,
+  onCards,
+  onToggle,
+  disabled,
+}: {
+  disabled: boolean;
+  row: ShownRow;
+  onClose(): void;
+  onOpenCard(taskId: string): void;
+  onCards(row: ShownRow): void;
+  onToggle(row: ShownRow, hide: boolean): void;
+}) {
   const { colors } = useTheme();
   const toast = useToast();
   const tones = stateColors(colors);
@@ -286,6 +358,7 @@ const PrRow = memo(function PrRow({ row, onClose, onOpenCard, onToggle, disabled
         </View>
       }
       onPress={() => {
+        if (row.cards.length > 1) return onCards(row);
         onClose();
         onOpenCard(row.taskId);
       }}

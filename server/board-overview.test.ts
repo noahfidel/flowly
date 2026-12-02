@@ -83,7 +83,7 @@ test("groups ride in the overview sorted by position; add, rename, move and remo
   expect(applyOverviewPatch(next, removal.patch!)).toEqual(removed);
 });
 
-test("prsMine counts the visible PRs the mine index knows, and is 0 without an index (PR-MENU-SPEC D20)", () => {
+test("prMineKeys lists the visible PRs the mine index knows, and is empty without an index (PR-MENU-SPEC D20, D28)", () => {
   const url = (n: number) => `https://github.com/o/r/pull/${n}`;
   const artifact = (id: string, target: string) => ({ id, taskId: "a", projectId: "p", role: "output", kind: "url", target, title: target, note: "", createdBy: "agent", createdAt: at, updatedAt: at });
   const board = boardSchema.parse({
@@ -92,9 +92,20 @@ test("prsMine counts the visible PRs the mine index knows, and is 0 without an i
     hiddenPrs: [{ taskId: "a", url: url(2), hiddenAt: at }],
   });
   const index = new PrMineIndex();
-  index.record([{ taskId: "a", url: url(1), mine: true }, { taskId: "a", url: url(2), mine: true }, { taskId: "a", url: url(3), mine: false }, { taskId: "zz", url: url(1), mine: true }]);
-  expect(boardOverview(board, index).cards[0]).toMatchObject({ prs: 2, prsHidden: 1, prsMine: 1 });
-  expect(boardOverview(board).cards[0]).toMatchObject({ prs: 2, prsHidden: 1, prsMine: 0 });
+  index.record([{ key: "o/r#1", mine: true }, { key: "o/r#2", mine: true }, { key: "o/r#3", mine: false }]);
+  expect(boardOverview(board, index).cards[0]).toMatchObject({ prKeys: ["o/r#1", "o/r#3"], prHiddenKeys: ["o/r#2"], prMineKeys: ["o/r#1"] });
+  expect(boardOverview(board).cards[0]).toMatchObject({ prKeys: ["o/r#1", "o/r#3"], prHiddenKeys: ["o/r#2"], prMineKeys: [] });
+});
+
+test("two cards sharing a PR carry the same key; hidden on one card hides it on both (PR-MENU-SPEC D28)", () => {
+  const artifact = (id: string, taskId: string, target: string) => ({ id, taskId, projectId: "p", role: "output", kind: "url", target, title: target, note: "", createdBy: "agent", createdAt: at, updatedAt: at });
+  const base = { events: [], version: 5, revision: 1, projects: [project], tasks: [task("a"), task("b")], artifacts: [artifact("x1", "a", "https://github.com/o/r/pull/1"), artifact("x2", "b", "https://github.com/O/R/pull/1/")] };
+  const index = new PrMineIndex();
+  index.record([{ key: "o/r#1", mine: true }]);
+  const shown = boardOverview(boardSchema.parse(base), index).cards.map((c) => [c.taskId, c.prKeys, c.prMineKeys]);
+  expect(shown).toEqual([["a", ["o/r#1"], ["o/r#1"]], ["b", ["o/r#1"], ["o/r#1"]]]);
+  const hidden = boardOverview(boardSchema.parse({ ...base, hiddenPrs: [{ taskId: "a", url: "https://github.com/o/r/pull/1", hiddenAt: at }] }), index);
+  expect(hidden.cards.map((c) => [c.taskId, c.prKeys, c.prHiddenKeys, c.prMineKeys])).toEqual([["a", [], ["o/r#1"], []], ["b", [], ["o/r#1"], []]]);
 });
 
 const human = { kind: "human" as const };

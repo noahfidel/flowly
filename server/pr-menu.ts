@@ -1,6 +1,5 @@
 import { familyOf, type Connection, type ExternalRef } from "../shared/connectors";
 import type { Artifact, Project, Task } from "../shared/model";
-import { prHiddenKey } from "../shared/hidden-prs";
 import { boardPrs, githubPrKey, prStateOf, type BoardPr, type PrState } from "../shared/pr-rows";
 import { refKey, type Summaries } from "./connectors/service";
 import { logFailure } from "./error-report";
@@ -27,21 +26,20 @@ export type PrMenuReads = {
 };
 
 /**
- * Daemon-memory set of the PRs (card plus trimmed URL) the last menu read found to be the user's (PR-MENU-SPEC D20).
+ * Daemon-memory set of the PRs (by identity, `repo#n`, PR-MENU-SPEC D28) the last menu read found to be the user's (D20).
  * A known-only lower bound: lost on restart, refilled the next time the menu opens, never read from the network.
  */
 export class PrMineIndex {
   private readonly keys = new Set<string>();
-  record(rows: readonly { taskId: string; url: string; mine: boolean | null }[]): void {
+  record(rows: readonly { key: string; mine: boolean | null }[]): void {
     for (const r of rows) {
-      const key = prHiddenKey(r.taskId, r.url);
       // Unknown (null) keeps what an earlier read found: a PR past the fetch cap must not flap out of "yours".
-      if (r.mine === true) this.keys.add(key);
-      else if (r.mine === false) this.keys.delete(key);
+      if (r.mine === true) this.keys.add(r.key);
+      else if (r.mine === false) this.keys.delete(r.key);
     }
   }
-  has(taskId: string, url: string): boolean {
-    return this.keys.has(prHiddenKey(taskId, url));
+  has(key: string): boolean {
+    return this.keys.has(key);
   }
 }
 
@@ -102,7 +100,14 @@ async function inParallel<T>(items: readonly T[], work: (item: T) => Promise<voi
   );
 }
 
-export type PrMenuRow = BoardPr & { state: PrState; mine: boolean | null; prTitle: string; author: string };
+/** A `prs.list` row (PR-MENU-SPEC §3.2, D28): one per PR, with every card that references it. */
+export type PrMenuRow = Omit<BoardPr, "cards"> & { cards: { taskId: string; projectId: string }[]; state: PrState; mine: boolean | null; prTitle: string; author: string };
+
+const menuRow = (r: BoardPr, read: { state: PrState; mine: boolean | null; prTitle: string; author: string }): PrMenuRow => ({
+  ...r,
+  cards: r.cards.map((c) => ({ taskId: c.taskId, projectId: c.projectId })),
+  ...read,
+});
 
 const sameLogin = (author: string | undefined, login: string | null | undefined) => (author && login ? author.toLowerCase() === login.toLowerCase() : null);
 
@@ -122,7 +127,8 @@ function githubConnection(connections: readonly Connection[]) {
 }
 
 /**
- * Rows of the live projects among `projectIds` (unknown and archived ones skipped). A connector-linked artifact reads
+ * Rows of the live projects among `projectIds` (unknown and archived ones skipped), one per PR (D28), so each PR is read
+ * once however many cards name it. A connector-linked artifact (of any of the row's cards) reads
  * its own ref, a plain github.com URL or a PR review card's PR the user's GitHub connection; anything else has no state.
  * A stale cache entry still gives its word. Fresh cache entries answer without a call; of the rest, at most `prFetchCap` are
  * fetched (never-fetched PRs first, then expired ones), and the others keep their cached word or show none until a later
@@ -145,19 +151,24 @@ export async function listPrs(
   const ghRows = new Map<number, string>();
   try {
     const byId = new Map(board.artifacts.map((a) => [a.id, a]));
-    const linked = rows.flatMap((r) => {
-      const a = r.artifactId ? byId.get(r.artifactId) : undefined;
-      return a?.external ? [a] : [];
-    });
+    const artifactIds = (r: BoardPr) => [...new Set([r.artifactId, ...r.cards.map((c) => c.artifactId)])].filter((id): id is string => !!id);
+    const linked = rows.flatMap((r) =>
+      artifactIds(r).flatMap((id) => {
+        const a = byId.get(id);
+        return a?.external ? [a] : [];
+      }),
+    );
     const located = linked.length ? await reads.locate(linked) : new Map<string, ExternalRef | null>();
     let github: Connection | undefined | null = null;
     for (const [i, r] of rows.entries()) {
-      const own = r.artifactId ? located.get(r.artifactId) : undefined;
+      const own = artifactIds(r)
+        .map((id) => located.get(id))
+        .find((ref) => !!ref);
       if (own) {
         refs.set(i, own);
         continue;
       }
-      const key = githubPrKey(r.url);
+      const key = [r.url, ...r.cards.map((c) => c.url)].map(githubPrKey).find((k) => !!k);
       if (!key) continue;
       if (github === null) github = githubConnection(await reads.list());
       if (github) refs.set(i, { connectionId: github.id, provider: github.provider, key, remoteId: "", itemType: "pull" });
@@ -186,11 +197,11 @@ export async function listPrs(
         const ghKey = ghRows.get(i);
         if (ghKey) {
           const hit = ghStates.get(ghKey.toLowerCase());
-          return { ...r, prTitle: hit?.title ?? "", author: hit?.author?.trim() ?? "", state: hit?.state ?? "", mine: sameLogin(hit?.author, ghLogin) };
+          return menuRow(r, { prTitle: hit?.title ?? "", author: hit?.author?.trim() ?? "", state: hit?.state ?? "", mine: sameLogin(hit?.author, ghLogin) });
         }
         const ref = refs.get(i);
         const summary = ref ? (found.get(refKey(ref)) ?? cached.get(refKey(ref)))?.summary : undefined;
-        return { ...r, prTitle: summary?.summary?.trim() ?? "", author: summary?.author?.trim() ?? "", state: prStateOf(summary?.status), mine: ref ? sameLogin(summary?.author, logins.get(ref.connectionId)) : null };
+        return menuRow(r, { prTitle: summary?.summary?.trim() ?? "", author: summary?.author?.trim() ?? "", state: prStateOf(summary?.status), mine: ref ? sameLogin(summary?.author, logins.get(ref.connectionId)) : null });
       }),
     };
     reads.mineIndex?.record(result.rows);
@@ -198,7 +209,7 @@ export async function listPrs(
   } catch (error) {
     log("Flowly pull request states failed:", error, `${rows.length} rows`);
     // A failed read learns nothing about authors, so the "yours" index keeps what the last good read found (D20).
-    return { rows: rows.map((r) => ({ ...r, prTitle: "", author: "", state: "" as const, mine: null })) };
+    return { rows: rows.map((r) => menuRow(r, { prTitle: "", author: "", state: "", mine: null })) };
   }
 }
 

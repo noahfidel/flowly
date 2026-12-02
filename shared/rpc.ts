@@ -497,15 +497,17 @@ export const searchExternal = defineRpc({
   input: z.strictObject({ connectionId: z.string().min(1), query: z.string().max(500), projectId: z.string().min(1).optional(), all: z.boolean().optional() }),
   output: z.object({ results: z.array(externalSummarySchema) }),
 });
-/** The board's pull requests menu (PR-MENU-SPEC §3.2): the PRs of the shown projects' cards, with their last known state. */
+/** The board's pull requests menu (PR-MENU-SPEC §3.2): the PRs of the shown projects' cards, one row per PR (D28), with their last known state. */
 export const listPrs = defineRpc({
   name: "prs.list",
   input: z.strictObject({ projectIds: z.array(z.string().min(1).max(200)).max(20) }),
   output: z.strictObject({
     rows: z.array(
       z.strictObject({
-        taskId: z.string(),
-        projectId: z.string(),
+        /** The PR's identity (`repo#n` in lower case, else the URL), one row each (PR-MENU-SPEC D28). */
+        key: z.string(),
+        /** Every shown card that references the PR, in board card order. */
+        cards: z.array(z.strictObject({ taskId: z.string(), projectId: z.string() })),
         artifactId: z.string().optional(),
         kind: z.enum(["pr", "review"]),
         url: z.string(),
@@ -526,13 +528,13 @@ export const listPrs = defineRpc({
   }),
 });
 
-/** Hide a PR from the pull requests menu: per card and URL, idempotent (PR-MENU-SPEC D11, §3.3). */
+/** Hide a PR from the pull requests menu: stored per card and URL for every live card that references it, idempotent (PR-MENU-SPEC D11, D28, §3.3). */
 export const hidePr = defineRpc({
   name: "prs.hide",
   input: hidePrInput,
   output: hiddenPrSchema,
 });
-/** Show a hidden PR in the menu again (PR-MENU-SPEC D14). */
+/** Show a hidden PR in the menu again (PR-MENU-SPEC D14): drops every entry of the same PR (D28). */
 export const restorePr = defineRpc({
   name: "prs.restore",
   input: restorePrInput,

@@ -28,12 +28,15 @@ export const cardFactsSchema = z.strictObject({
   hasExternal: z.boolean(),
   hasWorkpad: z.boolean(),
   hasNextMoves: z.boolean(),
-  /** PRs the card adds to the board's pull requests menu (PR-MENU-SPEC §3.1); 0 for archived, Done and Cancelled cards. */
-  prs: z.number().int().nonnegative(),
-  /** PRs of the card the user hid from the menu (PR-MENU-SPEC D11, D12); not part of `prs`. */
-  prsHidden: z.number().int().nonnegative().default(0),
-  /** Visible PRs of the card the menu's last read found to be the user's (PR-MENU-SPEC D20); part of `prs`, known-only, 0 after a daemon restart. */
-  prsMine: z.number().int().nonnegative().default(0),
+  /**
+   * Identities (`repo#n`, PR-MENU-SPEC D28) of the visible PRs the card adds to the board's pull requests menu (§3.1);
+   * empty for archived, Done and Cancelled cards. The chip counts their union over the shown cards, so a PR on several cards counts once.
+   */
+  prKeys: z.array(z.string()).default([]),
+  /** Identities of the card's PRs the user hid from the menu (D11, D12, D28); not in `prKeys`. */
+  prHiddenKeys: z.array(z.string()).default([]),
+  /** Of `prKeys`, the ones the menu's last read found to be the user's (D20); known-only, empty after a daemon restart. */
+  prMineKeys: z.array(z.string()).default([]),
   sessions: z.array(sessionFactsSchema),
 });
 export type CardFacts = z.infer<typeof cardFactsSchema>;

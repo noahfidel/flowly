@@ -4,7 +4,7 @@ import { BoardStore } from "./store";
 import { agentFixture } from "./agent-fixture";
 import { hidePrInput, hiddenPrLimits } from "../shared/hidden-prs";
 
-/** Hiding a PR from the board's pull requests menu (PR-MENU-SPEC D11): stored per card and trimmed URL. */
+/** Hiding a PR from the board's pull requests menu (PR-MENU-SPEC D11, D28): stored per card and trimmed URL, matched by PR identity. */
 
 const roots: string[] = [];
 async function setup() {
@@ -88,5 +88,59 @@ test("removing the project drops its hidden PRs", async () => {
   await store.hidePr({ taskId: "t", url });
   const project = (await store.read()).projects[0];
   await store.removeProject({ id: project.id, revision: project.revision } as never);
+  expect((await store.read()).hiddenPrs).toEqual([]);
+});
+
+/** D28: a PR is hidden by identity, so hiding it on one card covers every live card that references it. */
+async function sharedPr() {
+  const f = await setup();
+  await f.store.mutate((board) => {
+    const base = board.tasks[0];
+    const stamp = new Date().toISOString();
+    for (const [id, archivedAt] of [["u", null], ["v", null], ["old", stamp]] as const) board.tasks.push({ ...base, id, workspaceId: `w-${id}`, operationId: `op-${id}`, archivedAt });
+    const link = (id: string, taskId: string, target: string) => ({ id, taskId, projectId: "p", role: "output" as const, kind: "url" as const, target, title: target, note: "", createdBy: "agent" as const, createdAt: stamp, updatedAt: stamp });
+    board.artifacts.push(link("x1", "t", url), link("x2", "u", "https://github.com/O/R/pull/1/files"), link("x3", "v", "https://github.com/o/r/pull/2"), link("x4", "old", url));
+  });
+  return f;
+}
+
+test("hiding a PR stores it for every live card that references it, in that card's own URL form", async () => {
+  const { store } = await sharedPr();
+  const entry = await store.hidePr({ taskId: "t", url });
+  expect(entry).toMatchObject({ taskId: "t", url });
+  expect((await store.read()).hiddenPrs.map((h) => `${h.taskId} ${h.url}`).sort()).toEqual([`t ${url}`, "u https://github.com/O/R/pull/1/files"]);
+  // A repeat changes nothing.
+  const bytes = await readFile(store.path, "utf8");
+  expect(await store.hidePr({ taskId: "t", url })).toEqual(entry);
+  expect(await readFile(store.path, "utf8")).toBe(bytes);
+});
+
+test("deleting one card keeps a shared PR hidden; restore on any card clears it everywhere", async () => {
+  const { store } = await sharedPr();
+  await store.hidePr({ taskId: "u", url: "https://github.com/O/R/pull/1/files" });
+  const t = (await store.read()).tasks.find((x) => x.id === "t")!;
+  await store.deleteTask({ id: t.id, revision: t.revision });
+  expect((await store.read()).hiddenPrs.map((h) => h.taskId)).toEqual(["u"]);
+  await store.hidePr({ taskId: "v", url: "https://github.com/o/r/pull/2" });
+  await store.restorePr({ taskId: "u", url: "https://github.com/o/r/pull/1" });
+  expect((await store.read()).hiddenPrs.map((h) => h.url)).toEqual(["https://github.com/o/r/pull/2"]);
+});
+
+test("restore clears an archived card's entry of the same PR too, so unarchiving does not hide it again", async () => {
+  const { store } = await setup();
+  const ghe = "https://ghe.example.com/o/r/pull/9";
+  await store.mutate((board) => {
+    const base = board.tasks[0];
+    const stamp = new Date().toISOString();
+    board.tasks.push({ ...base, id: "u", workspaceId: "w-u", operationId: "op-u" });
+    const ref = (id: string, taskId: string, target: string) => ({ id, taskId, projectId: "p", role: "output" as const, kind: "url" as const, target, title: target, note: "", createdBy: "agent" as const, createdAt: stamp, updatedAt: stamp, external: { connectionId: "c", provider: "github" as const, key: "o/r#9", remoteId: "", itemType: "pull" as const } });
+    board.artifacts.push(ref("x1", "t", ghe), ref("x2", "u", `${ghe}/files`));
+  });
+  await store.hidePr({ taskId: "t", url: ghe });
+  expect((await store.read()).hiddenPrs.map((h) => h.taskId).sort()).toEqual(["t", "u"]);
+  await store.mutate((board) => {
+    board.tasks.find((t) => t.id === "u")!.archivedAt = new Date().toISOString();
+  });
+  await store.restorePr({ taskId: "t", url: ghe });
   expect((await store.read()).hiddenPrs).toEqual([]);
 });

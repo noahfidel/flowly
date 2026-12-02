@@ -52,8 +52,8 @@ test("states: connector ref, plain github URL through the GitHub connection, rev
   const calls: ExternalRef[][] = [];
   const reads = fakeReads([github, gitlab], { "g/r!9": { status: "Merged" }, "Acme/Web#42": { status: "Draft", stale: true }, "acme/api#7": { status: "Open" } }, calls);
   const { rows } = await listPrs(board, ["p"], reads);
-  const byNumber = Object.fromEntries(rows.map((r) => [`${r.taskId}${r.number}`, r]));
-  expect(byNumber["a!9"]).toMatchObject({ kind: "pr", state: "merged", artifactId: linked.id, projectId: "p" });
+  const byNumber = Object.fromEntries(rows.map((r) => [`${r.cards[0].taskId}${r.number}`, r]));
+  expect(byNumber["a!9"]).toMatchObject({ kind: "pr", state: "merged", artifactId: linked.id, cards: [{ taskId: "a", projectId: "p" }] });
   expect(byNumber["a#42"]).toMatchObject({ kind: "pr", state: "draft", repo: "Acme/Web", title: "Fix it", url: plain.target });
   expect(byNumber["b!3"]).toMatchObject({ state: "" });
   expect(byNumber["r#7"]).toMatchObject({ kind: "review", state: "open", url: "https://github.com/acme/api/pull/7" });
@@ -79,7 +79,7 @@ test("unknown and archived projects are skipped", async () => {
     artifacts: [artifact("a", "https://github.com/o/r/pull/1"), artifact("z", "https://github.com/o/r/pull/2", { projectId: "old" })],
   };
   const { rows } = await listPrs(board, ["p", "old", "missing"], fakeReads([], {}));
-  expect(rows.map((r) => r.taskId)).toEqual(["a"]);
+  expect(rows.map((r) => r.cards.map((c) => c.taskId))).toEqual([["a"]]);
 });
 
 test("a failing connector read still lists the rows, without states", async () => {
@@ -111,7 +111,7 @@ test("a cold cache fetches at most 20 PRs per read; cached ones answer from the 
   expect(rows.filter((r) => r.state === "")).toHaveLength(5);
 });
 
-test("hidden: the flag is set per card and URL; a hidden PR is never fetched and keeps a cached word", async () => {
+test("hidden: the flag is set per PR on every card that has it (D28); a hidden PR is never fetched and keeps a cached word", async () => {
   const hiddenOne = artifact("a", "https://github.com/o/r/pull/1");
   const shownOne = artifact("a", "https://github.com/o/r/pull/2");
   const other = artifact("b", "https://github.com/o/r/pull/1");
@@ -124,9 +124,9 @@ test("hidden: the flag is set per card and URL; a hidden PR is never fetched and
   const calls: ExternalRef[][] = [];
   const reads = fakeReads([github], { "o/r#1": { status: "Open" }, "o/r#2": { status: "Open" } }, calls);
   const { rows } = await listPrs(board, ["p"], reads);
-  expect(rows.map((r) => `${r.taskId}${r.number}:${r.hidden}`).sort()).toEqual(["a#1:true", "a#2:false", "b#1:false"]);
-  // o/r#1 is fetched once, for card b; o/r#2 once.
-  expect(calls.flat().map((r) => r.key).sort()).toEqual(["o/r#1", "o/r#2"]);
+  expect(rows.map((r) => `${r.cards.map((c) => c.taskId).join(",")}${r.number}:${r.hidden}`).sort()).toEqual(["a#2:false", "a,b#1:true"]);
+  // o/r#1 is hidden on both cards, so only o/r#2 is fetched.
+  expect(calls.flat().map((r) => r.key)).toEqual(["o/r#2"]);
 
   // Only hidden PRs: no network call, the cache word still shows.
   const onlyHidden = { ...board, tasks: [task("a")], artifacts: [hiddenOne] };
@@ -347,22 +347,21 @@ test("ghViewerLogin: asks gh api user with an argument array, caches 30 minutes 
   expect(seen).toHaveLength(3);
 });
 
-test("mine index: records true rows, drops false ones, keeps on null, per card and trimmed URL (PR-MENU-SPEC D20)", async () => {
+test("mine index: records true rows, drops false ones, keeps on null, by PR identity (PR-MENU-SPEC D20, D28)", async () => {
   const one = "https://github.com/o/r/pull/1";
-  const board = { projects: [project("p")], tasks: [task("a"), task("b")], artifacts: [artifact("a", one), artifact("a", "https://github.com/o/r/pull/2"), artifact("a", "https://github.com/o/r/pull/3"), artifact("b", one)] };
+  const board = { projects: [project("p")], tasks: [task("a"), task("b")], artifacts: [artifact("a", one), artifact("a", "https://github.com/o/r/pull/2"), artifact("a", "https://github.com/o/r/pull/3"), artifact("b", "https://github.com/O/R/pull/1/files")] };
   const index = new PrMineIndex();
-  const states = { "o/r#1": { status: "Open", author: "Ada" }, "o/r#2": { status: "Open", author: "bob" }, "o/r#3": { status: "Open" } };
+  // The row reads the newest link (card b's), which GitHub answers in any case.
+  const states = { "O/R#1": { status: "Open", author: "Ada" }, "o/r#2": { status: "Open", author: "bob" }, "o/r#3": { status: "Open" } };
   await listPrs(board, ["p"], { ...fakeReads([github], states, [], {}, { gh: "ada" }), mineIndex: index });
-  expect(index.has("a", ` ${one} `)).toBe(true);
-  expect(index.has("b", one)).toBe(true);
-  expect(index.has("a", "https://github.com/o/r/pull/2")).toBe(false);
-  expect(index.has("a", "https://github.com/o/r/pull/3")).toBe(false);
+  expect(index.has("o/r#1")).toBe(true);
+  expect(index.has("o/r#2")).toBe(false);
+  expect(index.has("o/r#3")).toBe(false);
   // A later read that no longer knows the login (null) keeps the entries; one that says someone else drops them.
   await listPrs(board, ["p"], { ...fakeReads([github], states), mineIndex: index });
-  expect(index.has("a", one)).toBe(true);
+  expect(index.has("o/r#1")).toBe(true);
   await listPrs(board, ["p"], { ...fakeReads([github], states, [], {}, { gh: "eve" }), mineIndex: index });
-  expect(index.has("a", one)).toBe(false);
-  expect(index.has("b", one)).toBe(false);
+  expect(index.has("o/r#1")).toBe(false);
 });
 
 test("mine index: a failed read keeps what the last good read found (PR-MENU-SPEC D20)", async () => {
@@ -370,11 +369,11 @@ test("mine index: a failed read keeps what the last good read found (PR-MENU-SPE
   const board = { projects: [project("p")], tasks: [task("a")], artifacts: [artifact("a", one)] };
   const index = new PrMineIndex();
   await listPrs(board, ["p"], { ...fakeReads([github], { "o/r#1": { status: "Open", author: "ada" } }, [], {}, { gh: "ada" }), mineIndex: index });
-  expect(index.has("a", one)).toBe(true);
+  expect(index.has("o/r#1")).toBe(true);
   const failing: PrMenuReads = { ...fakeReads([github], {}), list: async () => { throw new Error("offline"); }, mineIndex: index };
   const { rows } = await listPrs(board, ["p"], failing, () => {});
   expect(rows.map((r) => r.mine)).toEqual([null]);
-  expect(index.has("a", one)).toBe(true);
+  expect(index.has("o/r#1")).toBe(true);
 });
 
 test("mine index: hidden rows are recorded too; listPrs works without an index", async () => {
@@ -382,7 +381,7 @@ test("mine index: hidden rows are recorded too; listPrs works without an index",
   const board = { projects: [project("p")], tasks: [task("a")], artifacts: [a], hiddenPrs: [{ taskId: "a", url: a.target, hiddenAt: at(0) }] };
   const index = new PrMineIndex();
   await listPrs(board, ["p"], { ...fakeReads([github], {}, [], { "o/r#1": { status: "Open", expired: false, author: "ada" } }, { gh: "ada" }), mineIndex: index });
-  expect(index.has("a", a.target)).toBe(true);
+  expect(index.has("o/r#1")).toBe(true);
   await expect(listPrs(board, ["p"], fakeReads([github], {}))).resolves.toBeTruthy();
 });
 
@@ -408,4 +407,36 @@ test("author: a fetched summary, a cached summary and gh give the login; a faile
   expect(viaGh.rows[0].author).toBe("linus");
   const failing: PrMenuReads = { ...fakeReads([github], {}), badges: async () => { throw new Error("offline"); } };
   expect((await listPrs(plainBoard(), ["p"], failing, () => {})).rows[0].author).toBe("");
+});
+
+/** D28: one row per PR, so a PR on several cards is read once and lists every card. */
+test("a PR on two cards in different URL forms is one row, fetched once, listing both cards", async () => {
+  const board = {
+    projects: [project("p"), project("q")],
+    tasks: [task("a"), task("b", { projectId: "q" })],
+    artifacts: [artifact("a", "https://github.com/o/r/pull/1"), artifact("b", "https://www.github.com/O/R/pull/1/files", { projectId: "q" })],
+  };
+  const calls: ExternalRef[][] = [];
+  const { rows } = await listPrs(board, ["p", "q"], fakeReads([github], { "o/r#1": { status: "Merged" }, "O/R#1": { status: "Merged" } }, calls));
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ key: "o/r#1", state: "merged", cards: [{ taskId: "a", projectId: "p" }, { taskId: "b", projectId: "q" }] });
+  expect(calls.flat()).toHaveLength(1);
+});
+
+test("a PR read through gh is asked once however many cards name it", async () => {
+  const g = ghSetup({ "o/r#1": "open" });
+  const board = { projects: [project("p")], tasks: [task("a"), task("b")], artifacts: [artifact("a", "https://github.com/o/r/pull/1"), artifact("b", "https://github.com/o/r/pull/1/")] };
+  const { rows } = await listPrs(board, ["p"], { ...fakeReads([], {}), gh: g.gh, ghCache: g.ghCache });
+  expect(rows.map((r) => [r.state, r.cards.length])).toEqual([["open", 2]]);
+  expect(g.asked).toEqual(["o/r#1"]);
+});
+
+test("a connector ref on another card of the same PR is the row's read", async () => {
+  // The linked one is older, so the row shows the plain link; the read still uses the other card's connector ref.
+  const linked = artifact("b", "https://gitlab.com/g/r/-/merge_requests/9", { external: { connectionId: "gl", provider: "gitlab", key: "g/r!9", remoteId: "", itemType: "merge_request" } as Artifact["external"] });
+  const plain = artifact("a", "https://gitlab.com/g/r/-/merge_requests/9");
+  const board = { projects: [project("p")], tasks: [task("a"), task("b")], artifacts: [linked, plain] };
+  const { rows } = await listPrs(board, ["p"], fakeReads([gitlab], { "g/r!9": { status: "Merged" } }));
+  expect(rows).toMatchObject([{ key: "g/r!9", state: "merged", artifactId: plain.id }]);
+  expect(rows[0].cards.map((c) => c.taskId)).toEqual(["a", "b"]);
 });

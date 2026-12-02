@@ -24,6 +24,7 @@ import {
   type AttentionRestoreInput,
 } from "../shared/attention-dismiss";
 import { hiddenPrLimits, hidePrInput, restorePrInput, type HidePrInput, type RestorePrInput } from "../shared/hidden-prs";
+import { prLinksTo, prUrlIdentity, prUrlKey } from "../shared/pr-rows";
 import type { FlowLog } from "./flow-log";
 import { linearSkipTypesValue, linearTeamValue } from "../shared/linear-ticket";
 import { sessionStartMax, sessionStartProblem } from "../shared/session-start";
@@ -911,8 +912,9 @@ export class BoardStore {
     });
   }
   /**
-   * Hides a PR of a card from the board's pull requests menu (PR-MENU-SPEC D11): one entry per card and trimmed URL, the
-   * PR stays linked. A display preference: no revision, no Activity. Repeats change nothing; a full list drops its oldest entry.
+   * Hides a PR of a card from the board's pull requests menu (PR-MENU-SPEC D11, D28): one entry per card and trimmed URL,
+   * for this card and every other live card that references the same PR, so deleting one card keeps it hidden. The PR
+   * stays linked. A display preference: no revision, no Activity. Repeats change nothing; a full list drops its oldest entries.
    */
   hidePr(raw: HidePrInput) {
     return this.transaction((board) => {
@@ -921,20 +923,27 @@ export class BoardStore {
       const project = task && board.projects.find((p) => p.id === task.projectId);
       if (!task) throw new Error("Task not found.");
       if (task.archivedAt || !project || project.archivedAt) throw new Error("The card or its project is archived.");
-      const current = board.hiddenPrs.find((h) => h.taskId === task.id && h.url === input.url);
-      if (current) return { value: current, changed: false };
-      const entry = { taskId: task.id, url: input.url, hiddenAt: new Date().toISOString() };
-      board.hiddenPrs = [...board.hiddenPrs, entry].slice(-hiddenPrLimits.records);
-      return { value: entry, changed: true };
+      const others = prLinksTo(board, task.id, input.url).links.filter((l) => l.taskId !== task.id);
+      const wanted = [{ taskId: task.id, url: input.url }, ...others];
+      const stored = (w: { taskId: string; url: string }) => board.hiddenPrs.find((h) => h.taskId === w.taskId && h.url === w.url);
+      const hiddenAt = new Date().toISOString();
+      const added = wanted.filter((w, i) => !stored(w) && wanted.findIndex((x) => x.taskId === w.taskId && x.url === w.url) === i).map((w) => ({ ...w, hiddenAt }));
+      const current = stored(wanted[0]);
+      if (!added.length) return { value: current!, changed: false };
+      board.hiddenPrs = [...board.hiddenPrs, ...added].slice(-hiddenPrLimits.records);
+      return { value: current ?? added[0], changed: true };
     });
   }
-  /** Shows a hidden PR in the menu again (PR-MENU-SPEC D14); idempotent. */
+  /** Shows a hidden PR in the menu again (PR-MENU-SPEC D14, D28): drops every entry that names the same PR, on any card; idempotent. */
   restorePr(raw: RestorePrInput) {
     return this.transaction((board) => {
       const input = restorePrInput.parse(raw);
       if (!board.tasks.some((t) => t.id === input.taskId)) throw new Error("Task not found.");
+      // Archived cards' links count too, so their entries go and unarchiving does not hide the PR again.
+      const { key, links } = prLinksTo(board, input.taskId, input.url, { archived: true });
+      const keys = new Set([key, prUrlKey(input.url), ...links.map((l) => prUrlKey(l.url))]);
       const before = board.hiddenPrs.length;
-      board.hiddenPrs = board.hiddenPrs.filter((h) => !(h.taskId === input.taskId && h.url === input.url));
+      board.hiddenPrs = board.hiddenPrs.filter((h) => !keys.has(prUrlIdentity(h.url)) && !keys.has(prUrlKey(h.url)));
       return { value: { taskId: input.taskId, url: input.url }, changed: board.hiddenPrs.length !== before };
     });
   }
