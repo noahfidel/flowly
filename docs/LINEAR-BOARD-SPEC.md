@@ -30,6 +30,7 @@ Out of scope: writing to Linear (status, comments, assignment, new issues), back
 - `scopeStates`: `query States($filter: WorkflowStateFilter, $first: Int) { workflowStates(filter: $filter, first: $first) { nodes { id name type position team { id } } } }`, variables `{ filter: { team: { id: { in: <teamIds> } } }, first: 250 }`. A team scope reads that team's id; Assigned to me reads the distinct team ids of the loaded issues. With no issues there is no request and `states` is empty. Archived states are not returned (Linear's default). A failed read fails the board read with the connector's error.
 - `listTeams(connection, fetch)`: `query Teams($first: Int) { teams(first: $first) { nodes { id key name } } }` with `first: 100`, sorted by name.
 - Both go through the existing `graphql()` helper, so the read-only guard (`^query\s`, no `mutation`/`subscription`) and the error mapping of CONNECTORS-SPEC §14 apply unchanged. `ConnectorService` runs them through `call()` (backoff, `authFailed`). A connection that is not Linear is `EXTERNAL_INVALID`.
+- The board stays read-only. The connector's single write path, the dispatcher's user-confirmed issue create (DISPATCHER-SPEC §5.13, CONNECTORS-SPEC §14), is not used by the board.
 
 ### 3.2 Issue row
 
@@ -83,7 +84,7 @@ Compact layouts default to List (`auto`). The search box is full width in the to
 - Start card → Enter (empty box) starts a card session titled `KEY: title` with the issue attached and the default first message; no `tasks.quick-title` call is made.
 - An issue already on a card shows the marker and Open card, which opens that card.
 - Search: typing filters the loaded issues live by key, title, assignee, state, team and priority (all words must match); clear restores them; no match shows "No issues match your search."; the scope note is visible while text is typed; the text comes back per scope after a reload.
-- Every new GraphQL document is a plain `query`; the read-only guard test still passes.
+- Every new GraphQL document of the board is a plain `query`; the read-only guard test still passes.
 
 Tests: `server/connectors/linear-scope.test.ts` (scope filter incl. duplicate, paging over fake replies, states query per scope, teams, guard; the existing guard test in `linear.test.ts` is unchanged), `shared/linear-board.test.ts` (lanes, merging, ordering, filter, search matching and lane filtering, markers), `client/linear-start.test.ts` (link parsing, Quick task seed, the shown group's project), `client/quick-task.test.ts` (seeded title, no AI title, default message), `server/linear-ticket.test.ts` (no ticket block for a Linear-seeded card), `shared/settings.test.ts` (layout and scope defaults, lane-key `linearHidden`, `linearSearch` fallback and cap); `client/linear-start.test.ts` also checks that session and idea links ignore the new params.
 

@@ -1,10 +1,14 @@
 # Linear ticket for every card (project setting)
 
 A per-project setting that asks the agent to make sure each card has a Linear ticket before it starts the work.
-Flowly itself stays read-only towards trackers: it never creates, edits or comments on a Linear issue. The
-agent does that with its own Linear tools (for example the Linear MCP server), and links the ticket to the card
-through the existing artifact tool. (User decision 2026-11-05: this fork lets the agent create the ticket; the
-daemon gains no Linear write code.)
+Flowly itself stays read-only towards trackers: it never edits or comments on a Linear issue. The card's
+agent creates the ticket with its own Linear tools (for example the Linear MCP server), and links the ticket to
+the card through the existing artifact tool. (User decision 2026-11-05: this fork lets the agent create the
+ticket.) One exception (ruling, Noah 2026-12-03): the dispatcher can create a new issue through Flowly's Linear
+connection with `flowly_create_linear_issue`, one per call, each confirmed by the user in the dispatcher chat
+(Create ticket, Skip Linear, Cancel), so the card it then creates branches from the issue's branch name
+(DISPATCHER-SPEC §5.13). That is the daemon's only Linear write; card sessions get no such tool, and nothing in an
+existing issue can be changed.
 
 ## 1. Settings
 
@@ -74,7 +78,8 @@ starts the work:
 - With agent artifacts off: no `flowly_add_artifact` step; the search starts with the card's title and reuses
   a match. Search before create holds in both cases.
 - The project form saves and reloads both fields; an unchanged form sends neither.
-- Flowly's daemon gains no Linear write call.
+- Flowly's daemon has no Linear write call other than the dispatcher's user-confirmed issue create
+  (DISPATCHER-SPEC §5.13); card sessions and the board have none.
 - A card with `linearTicket: false` gets no block while the other cards of the same project keep it; a card with
   the field unset inherits the project's switch and its type rule.
 - Default skip list (absent): a `research` card with the field unset gets no block; a `feature`, `bugfix`,
