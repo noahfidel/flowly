@@ -24,7 +24,7 @@ import {
 } from "../shared/permission-question";
 import { openReport } from "../shared/progress";
 import type { SessionReadReceipt } from "../shared/session-attention";
-import { AttentionAgents, readAttentionCount, type AgentLister } from "./attention-count";
+import { AttentionAgents, CountLog, readAttentionCount, type AgentLister } from "./attention-count";
 import { logFailure } from "./error-report";
 
 /** Asks in the dispatcher chat (DISPATCHER-SPEC §9.4): one source with the bell, answered on the daemon. */
@@ -86,6 +86,7 @@ export class DispatcherAsks {
   /** Each ask seen live, so an ask that left the live list meanwhile can still be recorded with its card. */
   private readonly known = new Map<string, Ask>();
   private readonly agents: AgentLister & { invalidate?(): void };
+  private readonly countLog = new CountLog();
   constructor(private readonly deps: AsksDeps) {
     this.agents = deps.agents ?? new AttentionAgents();
   }
@@ -130,7 +131,7 @@ export class DispatcherAsks {
   /** `attention.count`: the open asks, exactly the chat's open rows (§9.4, ATTENTION-DISMISS-SPEC, Counts). */
   async count(paseo: PaseoApi): Promise<{ count: number }> {
     const [stored, agents] = await Promise.all([this.deps.items.list(), this.agents.list(paseo)]);
-    return readAttentionCount(this.deps.store, this.deps.reads, paseo, { agents: this.agents, resolved: this.resolved(stored, agents) });
+    return readAttentionCount(this.deps.store, this.deps.reads, paseo, { agents: this.agents, resolved: this.resolved(stored, agents), countLog: this.countLog });
   }
 
   /**

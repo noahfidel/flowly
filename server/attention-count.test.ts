@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
 import { boardSchema, type Board } from "../shared/model";
-import { readAttentionCount } from "./attention-count";
+import { AttentionAgents, CountLog, readAttentionCount } from "./attention-count";
 import { attentionFromSources, openAskCount } from "../shared/attention";
 import { readAttentionCount as contract } from "../shared/rpc";
 import { SUMMARIZER_LABELS } from "../shared/summary";
@@ -155,4 +155,41 @@ test("an AskUserQuestion dismissed in the Paseo session leaves Needs you and the
   }
   expect(openAskCount(after)).toBe(0);
   expect(f.store.read).toHaveBeenCalledTimes(3);
+});
+
+test("a listing that never settles is not reused past the in-flight limit", async () => {
+  let t = 0;
+  const hung = new Promise<never>(() => undefined);
+  const list = vi.fn()
+    .mockReturnValueOnce(hung)
+    .mockResolvedValue({ entries: [{ agent: agent("a", { status: "error" }) }], pageInfo: {} });
+  const paseo = { agents: { list } } as unknown as PaseoApi;
+  const agents = new AttentionAgents({ ttlMs: 2_000, inflightMs: 15_000, now: () => t });
+  const first = agents.list(paseo);
+  t = 14_999;
+  expect(agents.list(paseo)).toBe(first);
+  expect(list).toHaveBeenCalledTimes(1);
+  t = 15_001;
+  const next = agents.list(paseo);
+  expect(next).not.toBe(first);
+  expect((await next).map((a) => a.id)).toEqual(["a"]);
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+test("the count's composition is logged when it changes, not when it repeats, and again at 0", async () => {
+  const lines: string[] = [];
+  const countLog = new CountLog((line) => lines.push(line));
+  const f = fixture(board(), [agent("a", { status: "error" })]);
+  const read = () => readAttentionCount(f.store, f.reads, f.paseo, { countLog });
+  await read();
+  await read();
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(/^Flowly attention count 1: /);
+  expect(lines[0]).toContain('"taskId":"a"');
+  expect(lines[0]).toContain('"agentId":"a"');
+  f.list.mockResolvedValue({ entries: [], pageInfo: {} } as never);
+  await read();
+  await read();
+  expect(lines).toHaveLength(2);
+  expect(lines[1]).toMatch(/^Flowly attention count 0: /);
 });
