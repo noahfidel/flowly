@@ -1639,7 +1639,12 @@ function BoardContent(
   const chatProjectOf = useStableCallback((projectId: string) => {
     const owner = board?.projects.find((p) => p.id === projectId);
     return owner
-      ? { title: owner.title, ...(owner.linearTicket ? { linearTicket: true } : {}), ...(owner.linearSkipTypes ? { linearSkipTypes: owner.linearSkipTypes } : {}) }
+      ? {
+          title: owner.title,
+          ...(owner.linearTicket ? { linearTicket: true } : {}),
+          ...(owner.linearSkipTypes ? { linearSkipTypes: owner.linearSkipTypes } : {}),
+          ...(owner.linearTeam ? { linearTeam: owner.linearTeam } : {}),
+        }
       : null;
   });
   // What the dispatcher's umbrella and board group confirms read (UMBRELLA-SPEC §4.3).

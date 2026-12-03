@@ -3,7 +3,8 @@ import { taskTypes, type Artifact, type Project, type TaskType } from "./model";
 
 /**
  * "Make sure there's a Linear ticket" (docs/LINEAR-TICKET-SPEC.md). Flowly only asks the agent; the agent searches,
- * creates and links the ticket with its own Linear tools. Flowly never writes to Linear.
+ * creates and links the ticket with its own Linear tools. Flowly's only Linear write is the dispatcher's
+ * user-confirmed `flowly_create_linear_issue` (DISPATCHER-SPEC §5.13; ruling, Noah 2026-12-03).
  */
 
 export const linearTeamMax = 80;

@@ -1270,7 +1270,7 @@ const catalog: Catalog = {
   "Open issues assigned to me": "Открытые issue, назначенные мне",
   "No open issues are assigned to you.": "Вам не назначено открытых issue.",
   "Add a Linear connection": "Добавить подключение Linear",
-  "Create one in Linear → Settings → Security & access → Personal API keys. Read access is enough.": "Создайте его в Linear → Settings → Security & access → Personal API keys. Достаточно доступа на чтение.",
+  "Create one in Linear → Settings → Security & access → Personal API keys. Read access is enough; for the dispatcher to create tickets, also allow creating issues.": "Создайте его в Linear → Settings → Security & access → Personal API keys. Достаточно доступа на чтение; чтобы диспетчер мог создавать тикеты, разрешите также создание задач.",
   "API key": "API-ключ",
   "Shortcut story": "История Shortcut",
   "Shortcut epic": "Эпик Shortcut",
@@ -1966,5 +1966,9 @@ const catalog: Catalog = {
   "Link a Linear project": "Связать проект Linear",
   "Linear project": "Проект Linear",
   "Enter a Linear project URL (https://linear.app/<workspace>/project/<name>) or a project key (P-<TEAM>-<number>).": "Введите URL проекта Linear (https://linear.app/<workspace>/project/<name>) или ключ проекта (P-<TEAM>-<number>).",
+  "Create this Linear ticket?": "Создать этот тикет Linear?",
+  "Team {team}": "Команда {team}",
+  "Create ticket": "Создать тикет",
+  "Skip Linear": "Без Linear",
 };
 export default catalog;

@@ -24,8 +24,8 @@ import { useDispatcherItemsQuery, useLiveAgents } from "./queries";
 import { useStableCallback } from "./stable";
 import { chatRows, discussFill, outdatedNotice, replaceOffer, sameItem, type ChatExtra } from "./dispatcher-panel-logic";
 import { ComposerChips, useSessionConfig, type ChipMenuId } from "./session-settings";
-import { CardConfirm, UmbrellaConfirm, type CardConfirmProject } from "./card-confirm";
-import { isCardConfirm, isUmbrellaConfirm, type UmbrellaConfirmBoard } from "../shared/card-confirm";
+import { CardConfirm, LinearIssueConfirm, UmbrellaConfirm, type CardConfirmProject } from "./card-confirm";
+import { isCardConfirm, isLinearIssueConfirm, isUmbrellaConfirm, type UmbrellaConfirmBoard } from "../shared/card-confirm";
 
 /**
  * The dispatcher chat next to the board (DISPATCHER-SPEC §9.3), on the card session view's own parts: the session
@@ -224,6 +224,7 @@ export const DispatcherPanel = memo(function DispatcherPanel({ visible, compact 
 
   // Its flowly_create_card waits as a permission request: shown as the card confirm, one settings line and buttons (§5.2).
   // Its umbrella tools and flowly_manage_groups wait the same way: what they change, one line each, and buttons.
+  // Its flowly_create_linear_issue waits as the Linear confirm: the ticket, and Create ticket / Skip Linear / Cancel (§5.13).
   const renderRequest = useCallback(
     (request: PendingRequest, disabled: boolean, onRespond: (request: PendingRequest, reply: PermissionReply) => void) => {
       if (isCardConfirm(request)) {
@@ -231,6 +232,8 @@ export const DispatcherPanel = memo(function DispatcherPanel({ visible, compact 
         const umbrella = typeof umbrellaId === "string" ? confirmBoard?.umbrellas.find((u) => u.id === umbrellaId) : undefined;
         return <CardConfirm request={request} project={projectOf?.(String(request.input?.projectId ?? "")) ?? null} umbrella={umbrella} disabled={disabled} onRespond={onRespond} />;
       }
+      if (isLinearIssueConfirm(request))
+        return <LinearIssueConfirm request={request} project={projectOf?.(String(request.input?.projectId ?? "")) ?? null} disabled={disabled} onRespond={onRespond} />;
       return confirmBoard && isUmbrellaConfirm(request) ? <UmbrellaConfirm request={request} board={confirmBoard} disabled={disabled} onRespond={onRespond} /> : null;
     },
     [projectOf, projectsVersion, confirmBoard],

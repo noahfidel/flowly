@@ -1270,7 +1270,7 @@ const catalog: Catalog = {
   "Open issues assigned to me": "分配给我的未完成 issue",
   "No open issues are assigned to you.": "没有分配给你的未完成 issue。",
   "Add a Linear connection": "添加 Linear 连接",
-  "Create one in Linear → Settings → Security & access → Personal API keys. Read access is enough.": "在 Linear → Settings → Security & access → Personal API keys 中创建，只读权限即可。",
+  "Create one in Linear → Settings → Security & access → Personal API keys. Read access is enough; for the dispatcher to create tickets, also allow creating issues.": "在 Linear → Settings → Security & access → Personal API keys 中创建，只读权限即可；若要让调度器创建工单，还需允许创建 issue。",
   "API key": "API 密钥",
   "Shortcut story": "Shortcut 故事",
   "Shortcut epic": "Shortcut 史诗",
@@ -1966,5 +1966,9 @@ const catalog: Catalog = {
   "Link a Linear project": "关联 Linear 项目",
   "Linear project": "Linear 项目",
   "Enter a Linear project URL (https://linear.app/<workspace>/project/<name>) or a project key (P-<TEAM>-<number>).": "请输入 Linear 项目 URL（https://linear.app/<workspace>/project/<name>）或项目键（P-<TEAM>-<number>）。",
+  "Create this Linear ticket?": "创建这个 Linear 工单？",
+  "Team {team}": "团队 {team}",
+  "Create ticket": "创建工单",
+  "Skip Linear": "不用 Linear",
 };
 export default catalog;

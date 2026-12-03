@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
@@ -67,6 +68,7 @@ const dispatcherTools = [
   "flowly_create_umbrella",
   "flowly_set_umbrella",
   "flowly_update_umbrella",
+  "flowly_create_linear_issue",
 ];
 
 async function setup() {
@@ -3519,4 +3521,254 @@ test("the Linear tools map errors, work with Agents create and edit cards off, a
   expect(code(await d.call("flowly_list_linear_issues", {}))).toBeUndefined();
   expect(code(await d.call("flowly_get_linear_issue", { issue: "ZEN-1" }))).toBeUndefined();
   expect(JSON.stringify(await x.store.read())).toBe(before);
+});
+
+/** A fake connector for flowly_create_linear_issue: records each create and answers with an issue of the team it was given. */
+function linearCreateFake(x: Awaited<ReturnType<typeof setup>>, fail?: () => never) {
+  const created: { team: string; project?: string; title: string; description: string }[] = [];
+  x.server.dispatcherTools.connectors = {
+    createLinearIssue: async ({ id: _id, recheck: _recheck, ...input }: (typeof created)[number] & { id?: string; recheck?: boolean }) => {
+      if (fail) fail();
+      created.push(input);
+      const key = `${input.team.toUpperCase()}-${100 + created.length}`;
+      return { connection: { id: "lin", name: "Acme" }, key, url: `https://linear.app/acme/issue/${key}`, title: input.title, team: input.team.toUpperCase(), branchName: `ada/${key.toLowerCase()}-ticket`, existed: false };
+    },
+  } as never;
+  return created;
+}
+const ticket = (over: Record<string, unknown> = {}) => ({ projectId: "q", title: "Signed out after a minute", description: "People lose their work.", idempotencyKey: "t-1", ...over });
+async function linearProject(x: Awaited<ReturnType<typeof setup>>, team: string | undefined) {
+  await x.store.mutate((board) => {
+    const q = board.projects.find((p) => p.id === "q")!;
+    q.linearTicket = true;
+    if (team) q.linearTeam = team;
+    else delete q.linearTeam;
+  });
+}
+
+test("flowly_create_linear_issue is confirmed by the user: listed, never preapproved, and only in a mode that asks (§5.13)", async () => {
+  const x = await setup();
+  expect(dispatcherConfirmedToolNames).toContain("flowly_create_linear_issue");
+  expect(dispatcherToolNames).not.toContain("flowly_create_linear_issue");
+  x.agents.disp.archivedAt = "2026-12-03T00:00:00.000Z";
+  const { agentId } = await x.server.dispatcher.start(x.paseo, { groupId: x.groupId, provider: "claude/claude-sonnet-5-5" });
+  const policy = x.policies[agentId] as { preapproved: { tool: string }[] };
+  expect(policy.preapproved.map((g) => g.tool)).not.toContain("flowly_create_linear_issue");
+  expect((await x.entry()).savedTools).not.toContain("flowly_create_linear_issue");
+  const server = x.launched[agentId]["flowly-dispatcher"] as { headers: { Authorization: string } };
+  const d = await x.connect(server.headers.Authorization.replace(/^Bearer /, ""));
+  expect(await d.names()).toContain("flowly_create_linear_issue");
+  const created = linearCreateFake(x);
+  await linearProject(x, "ZEN");
+  for (const mode of ["bypassPermissions", "auto", null]) {
+    x.agents[agentId].currentModeId = mode;
+    const result = await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: `k-${mode}` }));
+    expect(code(result), String(mode)).toBe("CONFIRMATION_UNAVAILABLE");
+    expect(result.structuredContent.error.message).toContain("a Linear ticket");
+  }
+  expect(created).toEqual([]);
+  for (const mode of ["default", "acceptEdits", "plan"]) {
+    x.agents[agentId].currentModeId = mode;
+    expect(code(await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: `ok-${mode}` }))), mode).toBeUndefined();
+  }
+  expect(created).toHaveLength(3);
+});
+
+test("flowly_create_linear_issue: the switch, the group, and the team default from the project (§5.13)", async () => {
+  const x = await setup();
+  const created = linearCreateFake(x);
+  const { a } = await twoGroups(x);
+  // No team on the call and none on the project: nothing is asked of Linear.
+  await linearProject(x, undefined);
+  const noTeam = await a.call("flowly_create_linear_issue", ticket());
+  expect(code(noTeam)).toBe("INVALID_INPUT");
+  expect(noTeam.structuredContent.error.message).toContain("team");
+  // The project's Linear team is the default; the call's team wins over it.
+  await linearProject(x, "ZEN");
+  const made = await a.call("flowly_create_linear_issue", ticket());
+  expect(code(made)).toBeUndefined();
+  expect(made.structuredContent).toEqual({ key: "ZEN-101", url: "https://linear.app/acme/issue/ZEN-101", title: "Signed out after a minute", team: "ZEN", branchName: "ada/zen-101-ticket", replayed: false });
+  expect(code(await a.call("flowly_create_linear_issue", ticket({ team: "ops", linearProject: "P-ZEN-391", idempotencyKey: "t-2" })))).toBeUndefined();
+  expect(created).toEqual([
+    { team: "ZEN", title: "Signed out after a minute", description: "People lose their work." },
+    { team: "ops", project: "P-ZEN-391", title: "Signed out after a minute", description: "People lose their work." },
+  ]);
+  // Another group's project is refused; so is an archived one.
+  expect(code(await a.call("flowly_create_linear_issue", ticket({ projectId: "r", team: "ZEN", idempotencyKey: "t-3" })))).toBe("PROJECT_OUT_OF_GROUP");
+  expect(code(await a.call("flowly_create_linear_issue", ticket({ projectId: "z", team: "ZEN", idempotencyKey: "t-4" })))).toBe("PROJECT_ARCHIVED");
+  // The Agents create and edit cards switch.
+  x.server.cards.on = async () => false;
+  expect(code(await a.call("flowly_create_linear_issue", ticket({ idempotencyKey: "t-5" })))).toBe("AGENT_CARDS_DISABLED");
+  expect(created).toHaveLength(2);
+  // A strict input.
+  x.server.cards.on = async () => true;
+  expect((await a.call("flowly_create_linear_issue", { ...ticket({ idempotencyKey: "t-6" }), assignee: "me" })).isError).toBe(true);
+  expect((await a.call("flowly_create_linear_issue", ticket({ idempotencyKey: "t-7", title: "x".repeat(121) }))).isError).toBe(true);
+  expect(created).toHaveLength(2);
+  // The board is not written.
+  expect((await x.store.read()).tasks.filter((t) => t.projectId === "q").map((t) => t.id)).toEqual(["q1", "q2"]);
+});
+
+test("flowly_create_linear_issue: a repeated idempotencyKey returns the first issue, and 10 per hour (§5.13)", async () => {
+  const x = await setup();
+  const d = await x.connect(x.dispatcherToken);
+  const created = linearCreateFake(x);
+  await linearProject(x, "ZEN");
+  let now = Date.parse("2026-12-03T10:00:00.000Z");
+  x.server.dispatcherTools.clock = () => now;
+  const first = await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: "same" }));
+  const [again, parallel] = await Promise.all([
+    d.call("flowly_create_linear_issue", ticket({ idempotencyKey: "same" })),
+    d.call("flowly_create_linear_issue", ticket({ idempotencyKey: "same" })),
+  ]);
+  expect(created).toHaveLength(1);
+  expect(again.structuredContent).toEqual({ ...first.structuredContent, replayed: true });
+  expect(parallel.structuredContent.key).toBe(first.structuredContent.key);
+  // The same key for another ticket is refused, whichever field differs, and creates nothing.
+  for (const other of [{ title: "Other words" }, { description: "Other text." }, { team: "OPS" }, { linearProject: "P-ZEN-391" }]) {
+    const reused = await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: "same", ...other }));
+    expect(code(reused), JSON.stringify(other)).toBe("REQUEST_REUSED");
+  }
+  expect(created).toHaveLength(1);
+  // Replays take no slot: nine more fit in the hour, the eleventh is refused.
+  for (let i = 0; i < 9; i++) expect(code(await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: `n-${i}` }))), `#${i + 2}`).toBeUndefined();
+  const over = await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: "n-over" }));
+  expect(code(over)).toBe("LINEAR_LIMIT");
+  expect(created).toHaveLength(10);
+  // A day later the in-process memory has expired and an hour later there is room again: the call goes back to
+  // Linear (this fake ignores the client-given id; real Linear refuses a taken id and the settle read returns the
+  // first issue, covered in server/connectors/linear.test.ts).
+  now += 24 * 3_600_000;
+  const later = await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: "same" }));
+  expect(code(later)).toBeUndefined();
+  expect(created).toHaveLength(11);
+});
+
+test("flowly_create_linear_issue: an unknown outcome keeps the key and its slot, and the retry rechecks by the same id instead of creating again (§5.13)", async () => {
+  const x = await setup();
+  const d = await x.connect(x.dispatcherToken);
+  await linearProject(x, "ZEN");
+  const { LinearOutcomeUnknown } = await import("./connectors/linear");
+  // Linear as the connector sees it: issues by the client-given id. The first create lands, but its answer is lost.
+  const linear = new Map<string, string>();
+  const calls: { id: string; recheck: boolean }[] = [];
+  let lose = true;
+  x.server.dispatcherTools.connectors = {
+    createLinearIssue: async (input: { id: string; recheck?: boolean; team: string; title: string }) => {
+      calls.push({ id: input.id, recheck: input.recheck === true });
+      const existing = linear.get(input.id);
+      if (input.recheck && existing) return { connection: { id: "lin", name: "Acme" }, key: existing, url: `https://linear.app/acme/issue/${existing}`, title: input.title, team: "ZEN", branchName: `ada/${existing.toLowerCase()}`, existed: true };
+      const key = `ZEN-${700 + linear.size}`;
+      linear.set(input.id, key);
+      if (lose) throw new LinearOutcomeUnknown();
+      return { connection: { id: "lin", name: "Acme" }, key, url: `https://linear.app/acme/issue/${key}`, title: input.title, team: "ZEN", branchName: `ada/${key.toLowerCase()}`, existed: false };
+    },
+  } as never;
+  const unknown = await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: "lost" }));
+  expect(code(unknown)).toBe("LINEAR_OUTCOME_UNKNOWN");
+  expect(unknown.structuredContent.error.message).toContain("flowly_list_linear_issues");
+  lose = false;
+  const retry = await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: "lost" }));
+  expect(code(retry)).toBeUndefined();
+  expect(retry.structuredContent).toMatchObject({ key: "ZEN-700", replayed: true });
+  expect(linear.size).toBe(1);
+  // One id per request, a UUID v4, sent again on the recheck; another key gets another id.
+  expect(calls.map((c) => c.recheck)).toEqual([false, true]);
+  expect(calls[1]!.id).toBe(calls[0]!.id);
+  expect(calls[0]!.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: "fresh" }));
+  expect(calls[2]!.id).not.toBe(calls[0]!.id);
+  // The unknown create kept its slot: with the two issues made, eight more fit in the hour.
+  for (let i = 0; i < 8; i++) expect(code(await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: `n-${i}` }))), `#${i + 3}`).toBeUndefined();
+  expect(code(await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: "n-over" })))).toBe("LINEAR_LIMIT");
+});
+
+test("flowly_create_linear_issue maps Linear's refusals, and a refusal gives its slot back (§5.13)", async () => {
+  const x = await setup();
+  const d = await x.connect(x.dispatcherToken);
+  await linearProject(x, "ZEN");
+  const none = await d.call("flowly_create_linear_issue", ticket());
+  expect(code(none)).toBe("LINEAR_UNAVAILABLE");
+  const { ExternalError } = await import("./connectors/http");
+  const { LinearWriteDenied } = await import("./connectors/linear");
+  linearCreateFake(x, () => {
+    throw new LinearWriteDenied();
+  });
+  const denied = await d.call("flowly_create_linear_issue", ticket());
+  expect(code(denied)).toBe("LINEAR_WRITE_DENIED");
+  expect(denied.structuredContent.error.message).toContain("permission to create issues");
+  linearCreateFake(x, () => {
+    throw new ExternalError("EXTERNAL_INVALID", 'This Linear key sees no team "ZEN".');
+  });
+  expect(code(await d.call("flowly_create_linear_issue", ticket()))).toBe("LINEAR_INVALID");
+  linearCreateFake(x, () => {
+    throw new ExternalError("EXTERNAL_UNAVAILABLE", "Linear is busy.");
+  });
+  expect(code(await d.call("flowly_create_linear_issue", ticket()))).toBe("LINEAR_UNAVAILABLE");
+  // None of those took a slot or kept the key: ten creates still fit, the first with the same key.
+  const created = linearCreateFake(x);
+  for (let i = 0; i < 10; i++) expect(code(await d.call("flowly_create_linear_issue", ticket({ idempotencyKey: i ? `k-${i}` : "t-1" }))), `#${i + 1}`).toBeUndefined();
+  expect(created).toHaveLength(10);
+});
+
+test("flowly_list_projects shows a project's Linear ticket ask with its team and skipped types (§5.13)", async () => {
+  const x = await setup();
+  const d = await x.connect(x.dispatcherToken);
+  await linearProject(x, "ZEN");
+  await x.store.mutate((board) => void (board.projects.find((p) => p.id === "r")!.linearSkipTypes = ["chore"]));
+  const projects = (await d.call("flowly_list_projects", {})).structuredContent.projects;
+  expect(projects.find((p: { projectId: string }) => p.projectId === "q").linearTicket).toEqual({ team: "ZEN", skipTypes: ["research"] });
+  // The switch off: nothing, whatever else is stored.
+  expect(projects.find((p: { projectId: string }) => p.projectId === "r")).not.toHaveProperty("linearTicket");
+});
+
+test("a created Linear issue's key makes the dispatcher's worktree card branch from its Linear branch; Skip Linear makes it without (§5.13)", async () => {
+  const x = await setup();
+  const d = await x.connect(x.dispatcherToken);
+  const { ConnectorService } = await import("./connectors/service");
+  const { fakeService } = await import("./connectors/fake");
+  // Linear's API as recorded shapes: the account, the teams, one create, and issue reads by key.
+  const issues: Record<string, unknown>[] = [];
+  const fake = fakeService((url, body) => {
+    if (url.href !== "https://api.linear.app/graphql") return undefined;
+    const { query, variables } = JSON.parse(body || "{}") as { query: string; variables: Record<string, unknown> };
+    if (query.startsWith("query Viewer")) return { body: { data: { viewer: { name: "Ada", email: "ada@acme.test", organization: { name: "Acme", urlKey: "acme" } } } } };
+    if (query.startsWith("query Teams(")) return { body: { data: { teams: { nodes: [{ id: "team-zen", key: "ZEN", name: "Zenlytic" }] } } } };
+    if (query.startsWith("mutation IssueCreate(")) {
+      const input = variables.input as { title: string };
+      const key = `ZEN-${9400 + issues.length}`;
+      const issue = { id: `uuid-${key}`, identifier: key, title: input.title, url: `https://linear.app/acme/issue/${key}/x`, updatedAt: stamp, state: { name: "Todo", type: "unstarted" }, team: { key: "ZEN", name: "Zenlytic" }, branchName: `ada/${key.toLowerCase()}-signed-out` };
+      issues.push(issue);
+      return { body: { data: { issueCreate: { success: true, issue } } } };
+    }
+    if (query.startsWith("query Issue(")) {
+      const issue = issues.find((i) => i.identifier === variables.id);
+      return issue ? { body: { data: { issue } } } : { body: { data: { issue: null }, errors: [{ message: "Entity not found: Issue", extensions: { code: "INVALID_INPUT" } }] } };
+    }
+    return { status: 400, body: { errors: [{ message: "Unknown operation" }] } };
+  });
+  const connectors = new ConnectorService(join(x.root, "connectors"), fake.fetchImpl);
+  cleanups.push(() => connectors.flush());
+  await connectors.save({ provider: "linear", secret: "lin_api_key" });
+  // index.server.ts hands the same service to the dispatcher and to the card tools.
+  x.server.dispatcherTools.connectors = connectors;
+  x.server.cards.connectors = connectors;
+  await linearProject(x, "ZEN");
+  const q = (await x.store.read()).projects.find((p) => p.id === "q")!;
+  execFileSync("git", ["-C", q.primaryPath, "init", "-q", "-b", "main"]);
+  execFileSync("git", ["-C", q.primaryPath, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"]);
+  const issue = await d.call("flowly_create_linear_issue", ticket());
+  expect(code(issue)).toBeUndefined();
+  expect(issue.structuredContent).toMatchObject({ key: "ZEN-9400", team: "ZEN", branchName: "ada/zen-9400-signed-out" });
+  const card = await d.call("flowly_create_card", { projectId: "q", title: "Fix the sign-out", workspace: "worktree", idempotencyKey: "c-1", linear: issue.structuredContent.key });
+  expect(code(card)).toBeUndefined();
+  expect(card.structuredContent.card.linear).toMatchObject({ key: "ZEN-9400" });
+  expect(x.createdWorkspaces.at(-1)!.source).toMatchObject({ kind: "worktree", action: "branch-off", branchName: issue.structuredContent.branchName });
+  // Skip Linear: the card is made without linear and opts out of the ticket ask; its branch is Flowly's own.
+  const skipped = await d.call("flowly_create_card", { projectId: "q", title: "No ticket", workspace: "worktree", idempotencyKey: "c-2", linearTicket: false });
+  expect(code(skipped)).toBeUndefined();
+  expect(skipped.structuredContent.card).toMatchObject({ linearTicket: false, linear: null });
+  expect((x.createdWorkspaces.at(-1)!.source as { branchName?: string }).branchName).toMatch(/^kanban\//);
+  // One issue was created in all.
+  expect(fake.calls.filter((c) => (c.body || "").includes("mutation")).length).toBe(1);
 });

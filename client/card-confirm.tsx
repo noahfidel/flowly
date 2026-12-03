@@ -1,15 +1,19 @@
 import { memo } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/react-native";
 import {
   cardConfirmChoices,
   cardConfirmFacts,
   cardConfirmReply,
+  linearConfirmChoices,
+  linearConfirmFacts,
+  linearConfirmReply,
   umbrellaConfirmFacts,
   umbrellaConfirmReply,
   type CardConfirmChoice,
   type CardConfirmFacts,
   type CardConfirmProject as Project,
+  type LinearConfirmChoice,
   type UmbrellaConfirmAction,
   type UmbrellaConfirmBoard,
 } from "../shared/card-confirm";
@@ -149,6 +153,64 @@ export const UmbrellaConfirm = memo(function UmbrellaConfirm({
         <Button small primary disabled={disabled} onPress={() => onRespond(request, umbrellaConfirmReply("confirm"))}>
           {t(changeButtons[facts.action])}
         </Button>
+      </View>
+    </View>
+  );
+});
+
+const linearChoiceLabel = (choice: LinearConfirmChoice) => (choice === "create" ? t("Create ticket") : choice === "skip" ? t("Skip Linear") : t("Cancel"));
+
+/**
+ * The dispatcher's flowly_create_linear_issue waiting on the user (DISPATCHER-SPEC §5.13): the ticket's title, one line
+ * with the project, team and Linear project, a description excerpt, and Cancel / Skip Linear / Create ticket.
+ */
+export const LinearIssueConfirm = memo(function LinearIssueConfirm({
+  request,
+  project,
+  disabled,
+  onRespond,
+}: {
+  request: PendingRequest;
+  project: CardConfirmProject;
+  disabled: boolean;
+  onRespond(request: PendingRequest, reply: PermissionReply): void;
+}) {
+  const { colors } = useTheme();
+  const facts = linearConfirmFacts(request.input ?? {}, project);
+  const line = [facts.project, facts.team ? t("Team {team}", { team: facts.team }) : "", facts.linearProject ? t("Linear project: {name}", { name: facts.linearProject }) : ""]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <View accessibilityLabel={t("Create this Linear ticket?")} testID="dispatcher-linear-confirm" style={{ gap: space[1.5] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+        <Icon name="Ticket" size={14} color={colors.statusWarning} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Label medium size={font.md}>
+            {facts.title}
+          </Label>
+        </View>
+      </View>
+      <Label muted size={font.sm} lines={2}>
+        {line}
+      </Label>
+      {facts.description ? (
+        // The whole description, so the user reads every word before Create ticket; a long one scrolls in a bounded box.
+        <ScrollView
+          style={{ maxHeight: 200, borderLeftWidth: 2, borderLeftColor: colors.border, paddingLeft: space[2] }}
+          nestedScrollEnabled
+          testID="dispatcher-linear-confirm-description"
+        >
+          <Label muted size={font.sm} selectable>
+            {facts.description}
+          </Label>
+        </ScrollView>
+      ) : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space[2], paddingTop: space[1] }}>
+        {linearConfirmChoices.map((choice) => (
+          <Button key={choice} small primary={choice === "create"} quiet={choice !== "create"} disabled={disabled} onPress={() => onRespond(request, linearConfirmReply(choice))}>
+            {linearChoiceLabel(choice)}
+          </Button>
+        ))}
       </View>
     </View>
   );

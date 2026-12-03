@@ -1,5 +1,21 @@
 import { describe, expect, test } from "vitest";
-import { cardConfirmFacts, cardConfirmChoices, cardConfirmReply, cardRefusedMessage, changeRefusedMessage, isCardConfirm, isUmbrellaConfirm, umbrellaConfirmFacts, umbrellaConfirmReply } from "./card-confirm";
+import {
+  cardConfirmFacts,
+  cardConfirmChoices,
+  cardConfirmReply,
+  cardRefusedMessage,
+  changeRefusedMessage,
+  isCardConfirm,
+  isLinearIssueConfirm,
+  isUmbrellaConfirm,
+  linearConfirmChoices,
+  linearConfirmFacts,
+  linearConfirmReply,
+  linearRefusedMessage,
+  linearSkippedMessage,
+  umbrellaConfirmFacts,
+  umbrellaConfirmReply,
+} from "./card-confirm";
 import { emptyBoard, type Board } from "./model";
 import type { PendingRequest } from "./permission-question";
 
@@ -253,5 +269,46 @@ describe("the create and set_umbrella confirms", () => {
     expect(umbrellaConfirmFacts(request(), board())).toBeNull();
     expect(umbrellaConfirmReply("confirm")).toEqual({ behavior: "allow" });
     expect(umbrellaConfirmReply("cancel")).toEqual({ behavior: "deny", message: changeRefusedMessage });
+  });
+});
+
+describe("the Linear ticket confirm (DISPATCHER-SPEC §5.13)", () => {
+  const ticket = { projectId: "p1", title: "Signed out after a minute", description: "People get signed out.\n\nThey lose their work.", idempotencyKey: "k" };
+  const linearCall = (args: Record<string, unknown> = ticket) => call("flowly_create_linear_issue", args);
+  test("only the dispatcher server's flowly_create_linear_issue with an input", () => {
+    expect(isLinearIssueConfirm(linearCall())).toBe(true);
+    expect(isLinearIssueConfirm({ ...linearCall(), name: "mcp__flowly__flowly_create_linear_issue" })).toBe(false);
+    expect(isLinearIssueConfirm({ ...linearCall(), kind: "question" })).toBe(false);
+    expect(isLinearIssueConfirm({ ...linearCall(), input: undefined })).toBe(false);
+    expect(isLinearIssueConfirm(request())).toBe(false);
+    expect(isCardConfirm(linearCall())).toBe(false);
+    expect(isUmbrellaConfirm(linearCall())).toBe(false);
+  });
+  test("shows the title, the project, the team (the call's, else the project's default), the Linear project and the whole description", () => {
+    expect(linearConfirmFacts(ticket, { title: "Flowly", linearTeam: "ZEN" })).toEqual({
+      title: "Signed out after a minute",
+      project: "Flowly",
+      team: "ZEN",
+      description: "People get signed out.\n\nThey lose their work.",
+    });
+    expect(linearConfirmFacts({ ...ticket, team: "OPS", linearProject: "P-ZEN-391" }, { title: "Flowly", linearTeam: "ZEN" })).toMatchObject({ team: "OPS", linearProject: "P-ZEN-391" });
+    expect(linearConfirmFacts(ticket, null)).toMatchObject({ project: "p1", team: "" });
+    // The user sees every word before Create ticket: the longest description and title the tool takes, uncut.
+    const longest = `${"word ".repeat(1599)}last.`;
+    expect(linearConfirmFacts({ ...ticket, description: `\n${longest}\n\n` }, null).description).toBe(longest);
+    expect(linearConfirmFacts({ ...ticket, title: "t".repeat(120) }, null).title).toBe("t".repeat(120));
+    expect(linearConfirmFacts({ ...ticket, description: "  \n " }, null)).not.toHaveProperty("description");
+  });
+  test("Create ticket allows; Skip Linear and Cancel deny with the message the dispatcher acts on", () => {
+    expect(linearConfirmChoices).toEqual(["cancel", "skip", "create"]);
+    expect(linearConfirmReply("create")).toEqual({ behavior: "allow" });
+    const skip = linearConfirmReply("skip");
+    expect(skip).toEqual({ behavior: "deny", message: linearSkippedMessage });
+    expect(linearSkippedMessage).toMatch(/^LINEAR_SKIPPED: /);
+    expect(linearSkippedMessage).toContain("linearTicket: false");
+    const cancel = linearConfirmReply("cancel");
+    expect(cancel).toEqual({ behavior: "deny", message: linearRefusedMessage });
+    expect(linearRefusedMessage).toMatch(/^LINEAR_REFUSED: /);
+    expect(linearRefusedMessage).toContain("Make nothing");
   });
 });

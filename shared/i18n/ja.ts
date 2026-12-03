@@ -1270,7 +1270,7 @@ const catalog: Catalog = {
   "Open issues assigned to me": "自分に割り当てられた未完了の issue",
   "No open issues are assigned to you.": "自分に割り当てられた未完了の issue はありません。",
   "Add a Linear connection": "Linear 接続を追加",
-  "Create one in Linear → Settings → Security & access → Personal API keys. Read access is enough.": "Linear → Settings → Security & access → Personal API keys で作成します。読み取り権限で十分です。",
+  "Create one in Linear → Settings → Security & access → Personal API keys. Read access is enough; for the dispatcher to create tickets, also allow creating issues.": "Linear → Settings → Security & access → Personal API keys で作成します。読み取り権限で十分です。ディスパッチャーにチケットを作成させるには、Issue の作成も許可してください。",
   "API key": "API キー",
   "Shortcut story": "Shortcut のストーリー",
   "Shortcut epic": "Shortcut のエピック",
@@ -1966,5 +1966,9 @@ const catalog: Catalog = {
   "Link a Linear project": "Linear プロジェクトをリンク",
   "Linear project": "Linear プロジェクト",
   "Enter a Linear project URL (https://linear.app/<workspace>/project/<name>) or a project key (P-<TEAM>-<number>).": "Linear プロジェクトの URL（https://linear.app/<workspace>/project/<name>）またはプロジェクトキー（P-<TEAM>-<number>）を入力してください。",
+  "Create this Linear ticket?": "この Linear チケットを作成しますか？",
+  "Team {team}": "チーム {team}",
+  "Create ticket": "チケットを作成",
+  "Skip Linear": "Linear なし",
 };
 export default catalog;

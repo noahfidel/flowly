@@ -21,7 +21,7 @@ const text = (v: unknown) => (typeof v === "string" ? v : undefined);
 const typeOf = (v: unknown) => taskTypes.find((t) => t === v);
 
 /** The project as the confirm needs it: its title and what decides the Linear default (LINEAR-TICKET-SPEC §1). */
-export type CardConfirmProject = { title: string; linearTicket?: boolean; linearSkipTypes?: TaskType[] } | null;
+export type CardConfirmProject = { title: string; linearTicket?: boolean; linearSkipTypes?: TaskType[]; linearTeam?: string } | null;
 
 /** Whether a pending request is the dispatcher's flowly_create_card call. */
 export function isCardConfirm(request: PendingRequest) {
@@ -258,4 +258,63 @@ function umbrellaFacts(request: PendingRequest, board: UmbrellaConfirmBoard): { 
 /** Confirm allows the call as written; Cancel denies it with a refusal the dispatcher reads as stop. */
 export function umbrellaConfirmReply(choice: "confirm" | "cancel"): PermissionReply {
   return choice === "confirm" ? { behavior: "allow" } : { behavior: "deny", message: changeRefusedMessage };
+}
+
+/**
+ * The dispatcher's flowly_create_linear_issue (DISPATCHER-SPEC §5.13; ruling, Noah 2026-12-03): never preapproved, so
+ * each call waits on a permission request, shown as the ticket's title, team, Linear project and its whole description,
+ * with Create ticket / Skip Linear / Cancel.
+ */
+/** flowly_create_linear_issue's description maximum (its input schema): the confirm never shows more than the tool takes. */
+const linearDescriptionMax = 8000;
+export const createLinearIssueRequestName = `mcp__${dispatcherServerName}__flowly_create_linear_issue`;
+
+/** What the dispatcher reads after Skip Linear: no ticket, but the card goes ahead without one. Agent-facing. */
+export const linearSkippedMessage =
+  "LINEAR_SKIPPED: the user chose no Linear ticket. Do not create one; create the card without linear and with linearTicket: false.";
+/** What the dispatcher reads after Cancel: nothing at all for this request. Agent-facing. */
+export const linearRefusedMessage =
+  "LINEAR_REFUSED: the user cancelled. Make nothing for this request (no ticket, no card), and do not ask again unless the user does.";
+
+/** Whether a pending request is the dispatcher's flowly_create_linear_issue call. */
+export function isLinearIssueConfirm(request: PendingRequest) {
+  return request.name === createLinearIssueRequestName && request.kind !== "question" && record(request.input);
+}
+
+/** The project as the Linear confirm needs it: its title and its default team (LINEAR-TICKET-SPEC §1). */
+export type LinearConfirmProject = { title: string; linearTeam?: string } | null;
+
+export interface LinearConfirmFacts {
+  title: string;
+  /** The Flowly project's title, or its id when the board does not know it. */
+  project: string;
+  /** The team the call names, else the project's default; empty when neither (the tool then refuses). */
+  team: string;
+  linearProject?: string;
+  /** The whole description as written (trimmed; line breaks kept), so the user reads every word before Create ticket. */
+  description?: string;
+}
+
+/** What the Linear confirm shows: the description in full, every other value one line cut to its schema maximum. */
+export function linearConfirmFacts(input: Record<string, unknown>, project: LinearConfirmProject): LinearConfirmFacts {
+  const team = oneLine(input.team, 80) || oneLine(project?.linearTeam, 80);
+  const linearProject = oneLine(input.linearProject, linearNameMax);
+  const description = text(input.description)?.trim().slice(0, linearDescriptionMax) ?? "";
+  return {
+    title: oneLine(input.title, 120),
+    project: project?.title ?? text(input.projectId) ?? "",
+    team,
+    ...(linearProject ? { linearProject } : {}),
+    ...(description ? { description } : {}),
+  };
+}
+
+export type LinearConfirmChoice = "create" | "skip" | "cancel";
+/** The buttons, left to right. */
+export const linearConfirmChoices: readonly LinearConfirmChoice[] = ["cancel", "skip", "create"];
+
+/** Create ticket allows the call as written; Skip Linear and Cancel deny it with the message the dispatcher acts on. */
+export function linearConfirmReply(choice: LinearConfirmChoice): PermissionReply {
+  if (choice === "create") return { behavior: "allow" };
+  return { behavior: "deny", message: choice === "skip" ? linearSkippedMessage : linearRefusedMessage };
 }

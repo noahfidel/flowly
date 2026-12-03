@@ -543,7 +543,7 @@ function tokenHint(provider: ConnectorProvider, hosted: boolean) {
     case "azure-devops":
       return t("Create one in Azure DevOps → User settings → Personal access tokens, with the Work Items (Read) scope.");
     case "linear":
-      return t("Create one in Linear → Settings → Security & access → Personal API keys. Read access is enough.");
+      return t("Create one in Linear → Settings → Security & access → Personal API keys. Read access is enough; for the dispatcher to create tickets, also allow creating issues.");
     case "shortcut":
       return t("Create one in Shortcut → Settings → API Tokens.");
     default:

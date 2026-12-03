@@ -1270,7 +1270,7 @@ const catalog: Catalog = {
   "Open issues assigned to me": "나에게 할당된 열린 이슈",
   "No open issues are assigned to you.": "나에게 할당된 열린 이슈가 없습니다.",
   "Add a Linear connection": "Linear 연결 추가",
-  "Create one in Linear → Settings → Security & access → Personal API keys. Read access is enough.": "Linear → Settings → Security & access → Personal API keys에서 만드세요. 읽기 권한이면 충분합니다.",
+  "Create one in Linear → Settings → Security & access → Personal API keys. Read access is enough; for the dispatcher to create tickets, also allow creating issues.": "Linear → Settings → Security & access → Personal API keys에서 만드세요. 읽기 권한이면 충분합니다. 디스패처가 티켓을 만들게 하려면 이슈 생성도 허용하세요.",
   "API key": "API 키",
   "Shortcut story": "Shortcut 스토리",
   "Shortcut epic": "Shortcut 에픽",
@@ -1966,5 +1966,9 @@ const catalog: Catalog = {
   "Link a Linear project": "Linear 프로젝트 연결",
   "Linear project": "Linear 프로젝트",
   "Enter a Linear project URL (https://linear.app/<workspace>/project/<name>) or a project key (P-<TEAM>-<number>).": "Linear 프로젝트 URL(https://linear.app/<workspace>/project/<name>) 또는 프로젝트 키(P-<TEAM>-<number>)를 입력하세요.",
+  "Create this Linear ticket?": "이 Linear 티켓을 만들까요?",
+  "Team {team}": "팀 {team}",
+  "Create ticket": "티켓 만들기",
+  "Skip Linear": "Linear 건너뛰기",
 };
 export default catalog;
