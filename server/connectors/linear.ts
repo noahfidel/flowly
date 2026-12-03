@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { classifyQuery, connectorLimits, issueKey, linearItemUrl, type ExternalSummary } from "../../shared/connectors";
 import { ExternalError, ReadOnlyHttp, cut, mapLimit, retryAfter, type Fetch, type StoredConnection } from "./http";
 import { withDiscussion } from "./fingerprint";
@@ -8,7 +8,8 @@ import type { LinearIssueRow, LinearState, LinearTeam } from "../../shared/linea
 
 /**
  * Linear issues (CONNECTORS-SPEC §14): linear.app only, GraphQL, personal API key.
- * GraphQL needs POST, so /graphql is the one query endpoint and every document must be a query.
+ * GraphQL needs POST, so /graphql is the one query endpoint and every document must be a query, with one exception:
+ * `createIssue`'s single constant mutation, for the dispatcher's user-confirmed ticket (DISPATCHER-SPEC §5.13).
  */
 
 const API_ROOT = "https://api.linear.app";
@@ -59,6 +60,15 @@ const teamsQuery = "query Teams($first: Int) { teams(first: $first) { nodes { id
 
 /** One project (UMBRELLA-SPEC §10), read-only: `project(id:)` takes the UUID, the slug id or the human-readable key, and finds archived projects too. */
 const projectQuery = `query Project($id: String!) { project(id: $id) { name status { name } targetDate url issues(first: ${linearProjectIssueLimit}) { nodes { identifier title url state { name } } } } }`;
+/** A project's UUID and name, for a new issue's `projectId` (DISPATCHER-SPEC §5.13). A read like the one above. */
+const projectIdQuery = "query ProjectId($id: String!) { project(id: $id) { id name } }";
+
+/**
+ * The one write Flowly sends to Linear (DISPATCHER-SPEC §5.13; ruling, Noah 2026-12-03): create one issue, for the
+ * dispatcher's user-confirmed `flowly_create_linear_issue`. A constant: every value travels as a variable. Only
+ * `mutateIssueCreate` sends it; `graphql()` still refuses every document that is not a query.
+ */
+const issueCreateMutation = `mutation IssueCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { ${summaryFields} } } }`;
 
 /** Seconds to wait: Retry-After, else the request window's reset (UTC epoch milliseconds). */
 function waitFor(headers: Headers) {
@@ -87,7 +97,27 @@ const parse = <T>(body: string): Reply<T> | null => {
   }
 };
 
-function http(connection: StoredConnection, fetchImpl: Fetch) {
+/**
+ * Linear refused to create an issue with this key (DISPATCHER-SPEC §5.13): a key without permission to create issues.
+ * Not an auth failure, so reads through the same connection go on and the connection is never marked `authFailed`.
+ */
+export class LinearWriteDenied extends ExternalError {
+  constructor() {
+    super("EXTERNAL_INVALID", "Flowly's Linear key can only read. Create a Linear API key with permission to create issues and update the connection in Flowly settings.");
+  }
+}
+/**
+ * A create whose reply was lost (timeout, 5xx, rate limit) and whose issue could not be looked up by its id afterwards
+ * (DISPATCHER-SPEC §5.13): it may exist. UNAVAILABLE, so the connection backs off; a retry must recheck by the same id.
+ */
+export class LinearOutcomeUnknown extends ExternalError {
+  constructor(retryAfterSeconds?: number) {
+    super("EXTERNAL_UNAVAILABLE", "Linear did not answer the create, so the issue may have been created. Search with flowly_list_linear_issues before retrying.", retryAfterSeconds);
+  }
+}
+const writeDenied = (errors: readonly GraphqlError[]) => errors.some((e) => (e.extensions?.code || "").toUpperCase() === "FORBIDDEN");
+
+function http(connection: StoredConnection, fetchImpl: Fetch, write = false) {
   return new ReadOnlyHttp({
     root: API_ROOT,
     endpoints: [],
@@ -100,6 +130,8 @@ function http(connection: StoredConnection, fetchImpl: Fetch) {
       // A server failure is UNAVAILABLE whatever its body says (the cache then answers); the shared mapping handles it.
       if (response.status >= 500) return undefined;
       const reply = parse(body);
+      // The create path: a key that may read but not write is refused with FORBIDDEN (or HTTP 403), never an auth failure.
+      if (write && (response.status === 403 || writeDenied(reply?.errors ?? []))) return new LinearWriteDenied();
       if (reply?.errors?.length) return graphqlError(reply.errors, response.headers);
       if (response.status === 400) return new ExternalError("EXTERNAL_INVALID", "Linear rejected the request (HTTP 400).");
       return undefined;
@@ -111,6 +143,17 @@ function http(connection: StoredConnection, fetchImpl: Fetch) {
 async function graphql<T>(connection: StoredConnection, fetchImpl: Fetch, document: string, variables: Record<string, unknown> = {}) {
   if (!/^query\s/.test(document) || /\b(mutation|subscription)\b/.test(document)) throw new ExternalError("EXTERNAL_INVALID", "Refused a Linear request that is not a read-only query.");
   const { data, headers } = await http(connection, fetchImpl).query<Reply<T>>("/graphql", { query: document, variables });
+  return { data: data?.data ?? null, errors: data?.errors ?? [], headers };
+}
+
+/**
+ * Sends the one write, `issueCreateMutation` (DISPATCHER-SPEC §5.13), and nothing else: any other document is refused
+ * before a request is made, by identity with the constant, so no other mutation can leave through it.
+ */
+async function mutateIssueCreate(connection: StoredConnection, fetchImpl: Fetch, document: string, input: Record<string, unknown>) {
+  if (document !== issueCreateMutation) throw new ExternalError("EXTERNAL_INVALID", "Refused a Linear write other than creating one issue.");
+  type Created = { issueCreate?: { success?: boolean; issue?: LinearIssue | null } | null };
+  const { data, headers } = await http(connection, fetchImpl, true).query<Reply<Created>>("/graphql", { query: document, variables: { input } });
   return { data: data?.data ?? null, errors: data?.errors ?? [], headers };
 }
 
@@ -342,6 +385,93 @@ export async function listTeams(connection: StoredConnection, fetchImpl: Fetch):
     .filter((t) => t?.id)
     .map((t) => ({ id: text(t.id), key: text(t.key), name: text(t.name) || text(t.key) }))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The id `project(id:)` takes for a new issue's project: a project URL, a key (P-ZEN-391), a slug id or a UUID. */
+function issueProjectId(raw: string): string | null {
+  const value = raw.trim();
+  if (/^https?:\/\//i.test(value)) return projectSlugId(value);
+  if (isLinearProjectKey(value)) return value.toUpperCase();
+  if (/^[0-9a-f]{12}$/i.test(value) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) return value.toLowerCase();
+  return null;
+}
+
+/** The issue with this UUID, or null when Linear has none; any other failure throws. A read-only query. */
+async function issueById(connection: StoredConnection, fetchImpl: Fetch, id: string): Promise<LinearIssue | null> {
+  try {
+    const { data, errors, headers } = await graphql<{ issue?: LinearIssue | null }>(connection, fetchImpl, issueQuery(false), { id });
+    if (data?.issue) return data.issue;
+    if (!errors.length) return null;
+    throw graphqlError(errors, headers);
+  } catch (error) {
+    if (notFound(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * Creates one Linear issue (DISPATCHER-SPEC §5.13; ruling, Noah 2026-12-03), the only write of this adapter. The team
+ * (key or name, any case) and the optional project are looked up with read-only queries first; then the one constant
+ * mutation goes out with every value as a variable. Unknown team or project: EXTERNAL_INVALID, nothing created. A key
+ * that may not create issues: `LinearWriteDenied`.
+ *
+ * The issue gets the caller's UUID (`id`, else a random one), so its outcome can always be settled: a create that
+ * fails for any reason but auth or permission is followed by a read of that id. Found: that issue is the answer
+ * (`existed` when Linear refused the create, i.e. an earlier call made it). Not found: the create's own error. The read
+ * failing too after an unanswered create: `LinearOutcomeUnknown`. `recheck` (a retry after an unknown outcome) reads
+ * the id before creating anything.
+ */
+export async function createIssue(
+  connection: StoredConnection,
+  fetchImpl: Fetch,
+  input: { id?: string; team: string; project?: string; title: string; description: string; recheck?: boolean },
+): Promise<{ summary: ExternalSummary; teamKey: string; existed: boolean }> {
+  const id = input.id ?? randomUUID();
+  const answer = (issue: LinearIssue, existed: boolean, fallbackTeam = "") => ({ summary: linearSummary(connection, issue), teamKey: text(issue.team?.key) || fallbackTeam, existed });
+  if (input.recheck) {
+    const earlier = await issueById(connection, fetchImpl, id).catch((error: unknown) => {
+      throw error instanceof ExternalError && error.code === "EXTERNAL_UNAVAILABLE" ? new LinearOutcomeUnknown(error.retryAfter) : error;
+    });
+    if (earlier) return answer(earlier, true);
+  }
+  const wanted = input.team.trim().toLowerCase();
+  const team = (await listTeams(connection, fetchImpl)).find((t) => t.key.toLowerCase() === wanted || t.name.toLowerCase() === wanted);
+  if (!team) throw new ExternalError("EXTERNAL_INVALID", `This Linear key sees no team "${input.team.trim().slice(0, 80)}". Use a team key or name from Linear.`);
+  let projectId: string | undefined;
+  if (input.project?.trim()) {
+    const ref = issueProjectId(input.project);
+    if (!ref) throw new ExternalError("EXTERNAL_INVALID", "That is not a Linear project link, key or id.");
+    const { data, errors, headers } = await graphql<{ project?: { id?: string } | null }>(connection, fetchImpl, projectIdQuery, { id: ref });
+    projectId = text(data?.project?.id) || undefined;
+    if (!projectId) throw errors.length ? graphqlError(errors, headers) : new ExternalError("EXTERNAL_NOT_FOUND", "Not found, or this account can't see it.");
+  }
+  let failure: ExternalError;
+  try {
+    const { data, errors, headers } = await mutateIssueCreate(connection, fetchImpl, issueCreateMutation, {
+      id,
+      teamId: team.id,
+      title: input.title,
+      description: input.description,
+      ...(projectId ? { projectId } : {}),
+    });
+    if (writeDenied(errors)) throw new LinearWriteDenied();
+    const issue = data?.issueCreate?.issue;
+    if (data?.issueCreate?.success && issue?.identifier) return answer(issue, false, team.key);
+    failure = errors.length ? graphqlError(errors, headers) : new ExternalError("EXTERNAL_INVALID", "Linear did not create the issue.");
+  } catch (error) {
+    if (!(error instanceof ExternalError) || error instanceof LinearWriteDenied || error.code === "EXTERNAL_AUTH") throw error;
+    failure = error;
+  }
+  // The create failed or its reply was lost: settle it by the id (a lost reply, or an id an earlier call already used).
+  const unanswered = failure.code === "EXTERNAL_UNAVAILABLE";
+  let found: LinearIssue | null;
+  try {
+    found = await issueById(connection, fetchImpl, id);
+  } catch {
+    throw unanswered ? new LinearOutcomeUnknown(failure.retryAfter) : failure;
+  }
+  if (found) return answer(found, !unanswered, team.key);
+  throw failure;
 }
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);

@@ -21,6 +21,8 @@ type Issue = {
   priority?: string;
   /** Linear's suggested git branch; returned only when the query asks for branchName. */
   branch?: string;
+  /** The issue's UUID when the create sent one; else `uuid(key)`. */
+  id?: string;
   comments?: { id: string; body: string; at: string; updated?: string }[];
 };
 type ProjectFixture = { name: string; state: string; targetDate: string | null; issues: Issue[] };
@@ -28,12 +30,13 @@ type Request = { query: string; variables: Record<string, unknown> };
 type Options = { status?: number; errors?: { message: string; extensions?: { code: string } }[]; headers?: Record<string, string>; aliasNulls?: boolean };
 
 const uuid = (key: string) => `uuid-${key.toLowerCase()}`;
+const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** Linear's GraphQL API as recorded shapes: the operations the adapter sends, answered from `issues`. */
 function linear(issues: Issue[], options: () => Options = () => ({}), project?: ProjectFixture | ((n: number) => ProjectFixture | undefined), viewerKeys: string[] = []) {
   let projectReads = 0;
   const summary = (x: Issue) => ({
-    id: uuid(x.key),
+    id: x.id ?? uuid(x.key),
     identifier: x.key,
     title: x.title,
     url: `${workspace}/issue/${x.key}/${x.title.toLowerCase().replace(/\W+/g, "-")}`,
@@ -68,7 +71,8 @@ function linear(issues: Issue[], options: () => Options = () => ({}), project?: 
     asked.query = query;
     if (query.startsWith("query Viewer")) return { body: { data: { viewer: { name: "Ada Lovelace", displayName: "ada", email: "ada@acme.test", organization: { name: "Acme", urlKey: viewerKeys.shift() ?? "acme" } } } } };
     if (query.startsWith("query Issue(")) {
-      const found = issues.find((x) => x.key === variables.id);
+      // issue(id:) takes the key or the UUID.
+      const found = issues.find((x) => x.key === variables.id || (x.id ?? uuid(x.key)) === variables.id);
       if (!found) return { body: { data: { issue: null }, errors: [notFound] } };
       return { body: { data: { issue: query.includes("comments") ? full(found) : summary(found) } } };
     }
@@ -101,6 +105,21 @@ function linear(issues: Issue[], options: () => Options = () => ({}), project?: 
         },
       };
     }
+    if (query.startsWith("query Teams(")) return { body: { data: { teams: { nodes: [{ id: "team-zen", key: "ZEN", name: "Zenlytic" }, { id: "team-ops", key: "OPS", name: "Operations" }] } } } };
+    if (query.startsWith("query ProjectId(")) {
+      if (variables.id !== "P-ZEN-391" && variables.id !== "1a2b3c4d5e6f") return { body: { data: { project: null }, errors: [{ message: "Entity not found: Project", extensions: { code: "INVALID_INPUT" } }] } };
+      return { body: { data: { project: { id: "project-uuid", name: "Fresh context" } } } };
+    }
+    if (query.startsWith("mutation IssueCreate(")) {
+      const input = variables.input as { id?: string; teamId: string; title: string; description: string; projectId?: string };
+      // A client-given id that is taken: Linear refuses the create.
+      if (input.id && issues.some((x) => (x.id ?? uuid(x.key)) === input.id))
+        return { status: 400, body: { data: null, errors: [{ message: "Argument Validation Error: id already exists", extensions: { code: "INVALID_INPUT" } }] } };
+      const team = input.teamId === "team-ops" ? "OPS" : "ZEN";
+      const key = `${team}-${500 + issues.length}`;
+      issues.push({ key, ...(input.id ? { id: input.id } : {}), title: input.title, description: input.description, branch: `ada/${key.toLowerCase()}-${input.title.toLowerCase().replace(/\W+/g, "-")}` });
+      return { body: { data: { issueCreate: { success: true, issue: summary(issues.at(-1)!) } } } };
+    }
     if (query.startsWith("query Batch")) {
       const data: Record<string, unknown> = {};
       const errors: unknown[] = [];
@@ -115,7 +134,7 @@ function linear(issues: Issue[], options: () => Options = () => ({}), project?: 
     }
     return { status: 400, body: { errors: [{ message: "Unknown operation", extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] } };
   };
-  return { ...fakeService(route), requests };
+  return { ...fakeService(route), requests, issues };
 }
 
 async function connected(issues: Issue[], options?: () => Options, project?: Parameters<typeof linear>[2]) {
@@ -432,5 +451,164 @@ describe("Linear (CONNECTORS-SPEC §14)", () => {
     // The second connection's token is now marked failed: a later read skips it.
     await expect(service.linearProject({ url: "https://linear.app/gamma/project/fresh-1a2b3c4d5e6f" })).rejects.toMatchObject({ code: "EXTERNAL_NOT_FOUND" });
     expect(n).toBe(3);
+  });
+});
+
+describe("creating one Linear issue for the dispatcher (DISPATCHER-SPEC §5.13)", () => {
+  const title = 'Fix "login" }) { mutation x';
+  const description = "People get signed out after a minute.\n\n} mutation Evil {";
+
+  test("resolves the team with a query, then sends one constant mutation with every value as a variable", async () => {
+    const x = await connected([]);
+    const before = x.requests.length;
+    const created = await x.service.createLinearIssue({ team: "zenlytic", title, description });
+    const sent = x.requests.slice(before);
+    expect(sent.map((r) => r.query.split("(")[0])).toEqual(["query Teams", "mutation IssueCreate"]);
+    const mutation = sent[1]!;
+    // With no id given, a random UUID goes along, so a lost reply can still be looked up.
+    expect(mutation.variables).toEqual({ input: { id: expect.stringMatching(uuidV4), teamId: "team-zen", title, description } });
+    // User text never reaches the document.
+    expect(mutation.query).not.toContain("login");
+    expect(mutation.query).not.toContain("Evil");
+    expect(created).toMatchObject({ key: "ZEN-500", title, team: "ZEN", branchName: 'ada/zen-500-fix-login-mutation-x' });
+    expect(created.url).toContain("/issue/ZEN-500");
+    // The same document goes out whatever the input: a team key in another case, a project.
+    await x.service.createLinearIssue({ team: "ops", project: "p-zen-391", title: "Other", description: "" });
+    const again = x.requests.slice(before + 2);
+    expect(again.map((r) => r.query.split("(")[0])).toEqual(["query Teams", "query ProjectId", "mutation IssueCreate"]);
+    expect(again[1]!.variables).toEqual({ id: "P-ZEN-391" });
+    expect(again[2]!.query).toBe(mutation.query);
+    expect(again[2]!.variables).toEqual({ input: { id: expect.stringMatching(uuidV4), teamId: "team-ops", title: "Other", description: "", projectId: "project-uuid" } });
+    expect(x.calls.every((c) => c.method === "POST" && c.url.href === api)).toBe(true);
+  });
+
+  test("the new issue is cached with its branch, so a card linked right after branches from it", async () => {
+    const x = await connected([]);
+    const created = await x.service.createLinearIssue({ team: "ZEN", title: "Cache me", description: "d" });
+    expect(await x.service.cached({ connectionId: x.connection.id, key: created.key, itemType: "issue" })).toMatchObject({ key: created.key, branchName: created.branchName });
+  });
+
+  test("an unknown team or project creates nothing", async () => {
+    const x = await connected([]);
+    await expect(x.service.createLinearIssue({ team: "Nope", title: "T", description: "" })).rejects.toMatchObject({ code: "EXTERNAL_INVALID", message: expect.stringContaining("Nope") });
+    await expect(x.service.createLinearIssue({ team: "ZEN", project: "not a project", title: "T", description: "" })).rejects.toMatchObject({ code: "EXTERNAL_INVALID" });
+    await expect(x.service.createLinearIssue({ team: "ZEN", project: "https://linear.app/acme/project/gone-ffffffffffff", title: "T", description: "" })).rejects.toMatchObject({ code: "EXTERNAL_NOT_FOUND" });
+    expect(x.requests.some((r) => r.query.startsWith("mutation"))).toBe(false);
+  });
+
+  test("a key that may only read is refused as write-denied, and its reads keep working", async () => {
+    let options: Options = {};
+    const fake = linear([{ key: "ENG-1", title: "A" }], () => options);
+    const service = await env.service(fake.fetchImpl);
+    const c = await service.save({ provider: "linear", secret: "read-only" });
+    const { LinearWriteDenied } = await import("./linear");
+    // Linear answers the mutation with FORBIDDEN, as HTTP 400 or as HTTP 200 with errors, or with a bare 403.
+    const forbidden = [{ message: "Invalid scope: `write` required", extensions: { code: "FORBIDDEN" } }];
+    for (const status of [400, 200, 403]) {
+      const route = fake.fetchImpl;
+      const denied = await env.service(async (input, init) => {
+        const body = String((init as { body?: string } | undefined)?.body || "");
+        if (body.includes("mutation IssueCreate("))
+          return new Response(JSON.stringify(status === 403 ? {} : { data: status === 200 ? { issueCreate: null } : null, errors: forbidden }), { status, headers: { "content-type": "application/json" } });
+        return route(input, init);
+      });
+      await denied.save({ provider: "linear", secret: "read-only" });
+      const error = await denied.createLinearIssue({ team: "ZEN", title: "T", description: "" }).catch((e: unknown) => e);
+      expect(error, String(status)).toBeInstanceOf(LinearWriteDenied);
+      expect((error as Error).message).toContain("can only read");
+      expect((await denied.list())[0]!.authFailed, String(status)).toBe(false);
+    }
+    // FORBIDDEN on a read is still "not found" there, never write-denied.
+    options = { errors: forbidden };
+    await expect(service.detail(ref(c.id, "ENG-1"))).rejects.toMatchObject({ code: "EXTERNAL_NOT_FOUND" });
+  });
+
+  const id = "5b6c7d8e-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+  /** The fake Linear, with the create's reply replaced: it lands in Linear, but the caller sees `lost` instead. */
+  async function lossy(lost: () => Response | undefined, read: () => Response | undefined = () => undefined) {
+    let now = Date.parse("2026-12-03T10:00:00.000Z");
+    const fake = linear([]);
+    const service = await env.service(async (input, init) => {
+      const body = String((init as { body?: string } | undefined)?.body || "");
+      const reply = await fake.fetchImpl(input, init);
+      if (body.includes("mutation IssueCreate(")) return lost() ?? reply;
+      if (body.includes("query Issue(")) return read() ?? reply;
+      return reply;
+    }, () => now);
+    await service.save({ provider: "linear", secret: "lin_api_secret" });
+    return { service, fake, wait: () => void (now += 10 * 60_000) };
+  }
+  const status = (code: number) => new Response("{}", { status: code, headers: { "content-type": "application/json" } });
+  const creates = (requests: Request[]) => requests.filter((r) => r.query.startsWith("mutation")).length;
+
+  test("a create whose reply is lost is found by its id: the caller gets the issue, and Linear has one", async () => {
+    const x = await lossy(() => status(503));
+    const created = await x.service.createLinearIssue({ id, team: "ZEN", title: "Lost reply", description: "" });
+    expect(created).toMatchObject({ key: "ZEN-500", title: "Lost reply", existed: false });
+    expect(x.fake.issues).toHaveLength(1);
+    expect(x.fake.requests.filter((r) => r.query.startsWith("query Issue(")).map((r) => r.variables)).toEqual([{ id }]);
+    expect(await x.service.cached({ connectionId: (await x.service.list())[0]!.id, key: "ZEN-500", itemType: "issue" })).toMatchObject({ branchName: created.branchName });
+  });
+
+  test("a lost reply that the id read can't settle is an unknown outcome; a recheck by id then finds the issue without a second create", async () => {
+    let readDown = true;
+    const x = await lossy(() => status(503), () => (readDown ? status(502) : undefined));
+    const { LinearOutcomeUnknown } = await import("./linear");
+    const unknown = await x.service.createLinearIssue({ id, team: "ZEN", title: "Maybe", description: "" }).catch((e: unknown) => e);
+    expect(unknown).toBeInstanceOf(LinearOutcomeUnknown);
+    expect((unknown as Error).message).toContain("may have been created");
+    expect(x.fake.issues).toHaveLength(1);
+    readDown = false;
+    x.wait();
+    const found = await x.service.createLinearIssue({ id, team: "ZEN", title: "Maybe", description: "", recheck: true });
+    expect(found).toMatchObject({ key: "ZEN-500", existed: true });
+    expect(creates(x.fake.requests)).toBe(1);
+    expect(x.fake.issues).toHaveLength(1);
+  });
+
+  test("a recheck that finds no issue creates it with the same id; an unavailable create that never landed stays unavailable", async () => {
+    let down = true;
+    let now = Date.parse("2026-12-03T10:00:00.000Z");
+    const fake = linear([]);
+    const service = await env.service(async (input, init) => {
+      const body = String((init as { body?: string } | undefined)?.body || "");
+      // Linear is down for the create (nothing lands); reads work.
+      if (down && body.includes("mutation IssueCreate(")) return status(503);
+      return fake.fetchImpl(input, init);
+    }, () => now);
+    await service.save({ provider: "linear", secret: "k" });
+    const { LinearOutcomeUnknown } = await import("./linear");
+    const error = await service.createLinearIssue({ id, team: "ZEN", title: "Later", description: "" }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "EXTERNAL_UNAVAILABLE" });
+    expect(error).not.toBeInstanceOf(LinearOutcomeUnknown);
+    down = false;
+    now += 10 * 60_000;
+    const made = await service.createLinearIssue({ id, team: "ZEN", title: "Later", description: "", recheck: true });
+    expect(made).toMatchObject({ key: "ZEN-500", existed: false });
+    expect(fake.issues.map((i) => i.id)).toEqual([id]);
+  });
+
+  test("a create Linear refuses because its id is taken returns the issue that has it", async () => {
+    const x = await connected([]);
+    const first = await x.service.createLinearIssue({ id, team: "ZEN", title: "Once", description: "" });
+    const second = await x.service.createLinearIssue({ id, team: "ZEN", title: "Once", description: "" });
+    expect(second).toMatchObject({ key: first.key, existed: true });
+    expect(x.issues).toHaveLength(1);
+    expect(creates(x.requests)).toBe(2);
+  });
+
+  test("no read path sends a mutation", async () => {
+    const x = await connected([{ key: "ENG-1", title: "A", comments: [{ id: "c1", body: "x", at: "2026-11-01T00:00:00.000Z" }] }], undefined, { name: "Fresh", state: "started", targetDate: null, issues: [] });
+    await x.service.search({ connectionId: x.connection.id, query: "" });
+    await x.service.search({ connectionId: x.connection.id, query: "ENG-1" });
+    await x.service.search({ connectionId: x.connection.id, query: "a b" });
+    await x.service.detail(ref(x.connection.id, "ENG-1"));
+    await x.service.badges([ref(x.connection.id, "ENG-1")], true);
+    await x.service.linearProject({ key: "P-ZEN-391" });
+    await x.service.linearTeams({ connectionId: x.connection.id });
+    await x.service.linearIssues({ assignee: "any", team: "ENG", limit: 5 }).catch(() => undefined);
+    await x.service.linearBoard({ connectionId: x.connection.id }).catch(() => undefined);
+    expect(x.requests.length).toBeGreaterThanOrEqual(8);
+    expect(x.requests.every((r) => /^query \w+/.test(r.query) && !/\bmutation\b/.test(r.query))).toBe(true);
   });
 });

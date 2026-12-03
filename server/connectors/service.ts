@@ -25,7 +25,7 @@ import { ExternalError, storedConnection, type Fetch, type StoredConnection } fr
 import { adapterFor } from "./index";
 import type { Fetched, ItemRef, SearchScope } from "./types";
 import { logFailure } from "../error-report";
-import { listIssues, listScope, listTeams, readProject } from "./linear";
+import { createIssue, listIssues, listScope, listTeams, readProject } from "./linear";
 import { linearWorkspaceOf } from "../../shared/umbrella";
 import { githubPullReviews } from "./github";
 
@@ -583,6 +583,24 @@ export class ConnectorService {
       listIssues(c, this.fetchImpl, { assignee: input.assignee, teamKey: input.team, stateName: input.state, words: input.query, includeFinished: !!input.includeFinished, first: input.limit }),
     );
     return { connection: { id: connection.id, name: connection.name }, ...page };
+  }
+
+  /**
+   * Creates one Linear issue for the dispatcher's user-confirmed `flowly_create_linear_issue` (DISPATCHER-SPEC §5.13), the
+   * connector's only write: the first Linear connection whose token has not failed, as `linearIssues` picks it. The new
+   * issue's summary is cached, so a card linked to it right after branches from its `branchName`.
+   */
+  async createLinearIssue(input: { id?: string; team: string; project?: string; title: string; description: string; recheck?: boolean }) {
+    await this.loadCache();
+    const all = (await this.connections.all()).filter((c) => familyOf(c.provider) === "linear");
+    const connection = all.find((c) => !c.authFailed);
+    if (!connection)
+      throw all.length ? new ExternalError("EXTERNAL_AUTH", "Linear refused the token. Update the connection in Flowly settings.") : new ExternalError("EXTERNAL_NOT_FOUND", "No Linear connection is set up in Flowly.");
+    const created = await this.call(connection.id, (c) => createIssue(c, this.fetchImpl, input));
+    this.remember(connection, { summary: created.summary });
+    this.persist();
+    const s = created.summary;
+    return { connection: { id: connection.id, name: connection.name }, key: s.key, url: s.url, title: s.summary, team: created.teamKey, branchName: s.branchName ?? "", existed: created.existed };
   }
 
   /** The teams a Linear connection's key can see. */
