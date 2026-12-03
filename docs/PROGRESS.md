@@ -1,5 +1,14 @@
 # Implementation progress
 
+## Stale sidebar number (branch `kanban/investigate-stale-notification-icon-on-t-08b9b2`) — 2026-12-03
+
+- The sidebar's "N need you" showed an old number that later cleared by itself; the icon cleared before its source was captured. The installed build already had the 2026-11-30 fix, so the cause is not known.
+- Two defects could freeze the number and are fixed: `AttentionAgents` reused an in-flight listing forever (now not past 15 s, `inflightMs`), and the sidebar kept the last count while a fetch hung (the count call now times out after ~10 s and `freshCount` hides a count older than 15 s).
+- Added: the plugin log gets `Flowly attention count N: <json>` when the count's composition changes (`CountLog`), so the next occurrence names its source.
+- Checked: `dispatcherWaits` counted a closed dispatcher whose snapshot still listed pending requests; it now skips `status: "closed"`. Paseo normally reports none for an unloaded session, so this is a guard, not a confirmed cause.
+- Not run: a live check against a running daemon.
+- Specs: DISPATCHER-SPEC §9.4; PERFORMANCE-SPEC (mobile covered-board queries). Tests: `server/attention-count.test.ts`, `client/attention.test.ts`.
+
 ## Dispatcher creates Linear issues, user-confirmed (branch `kanban/let-the-dispatcher-create-linear-issues-3c48a1`) — 2026-12-03
 
 - Ruling (Noah, 2026-12-03): the dispatcher creates a Linear ticket first, after the user's confirm (Create ticket · Skip Linear · Cancel), then passes its key to `flowly_create_card`, so the worktree branches from Linear's branch name. Skip Linear makes the card with `linearTicket: false`; Cancel makes nothing.
@@ -10,6 +19,7 @@
 - Tests: `server/connectors/linear.test.ts` (constant mutation with variables only, cached branch, unknown team/project creates nothing, write denied without failing the connection, no read path sends a mutation), `server/dispatcher-tools.test.ts` (not preapproved, modes, switch, group, team default, idempotency, limit, error mapping, list_projects field, end to end to a worktree branched from the issue's branch, Skip path), `shared/card-confirm.test.ts`, `server/dispatcher.test.ts` (charter 17).
 - Review fixes: every create sends a UUID derived from the session, key and request, and a failed or unanswered create is settled by reading that id, so a lost reply or a retry never makes a second issue; an unanswered create that the read cannot settle is `LINEAR_OUTCOME_UNKNOWN` and keeps its key and slot for a recheck; the same key for another ticket is `REQUEST_REUSED`; the Linear confirm shows the whole title and description (scroll box). Not checked live: that Linear accepts the client-given `id` and how it words a taken id (any refused create is settled by the read, so the wording does not matter).
 - Not run: a live create against real Linear (the exact shape of Linear's permission refusal for a read-only key is assumed from its `FORBIDDEN` code and HTTP 403), the installed plugin, and the confirm in a running dispatcher chat (Replace dispatcher needed for charter 17).
+
 
 ## Switch to worktree doesn't take effect (branch `kanban/fix-switch-to-worktree-doesn-t-take-effe-89a711`) — 2026-12-01
 

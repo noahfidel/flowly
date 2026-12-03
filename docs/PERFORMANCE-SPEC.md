@@ -192,6 +192,8 @@ Results: [verification](verification/performance.md).
 
 Native SidebarEntry uses daemon `attention.count {}` → `{count:number|null}` instead of board/agent payloads, with the same shared Attention rule and a 3s refresh (was 15s: the badge lagged the board's live Attention button; the response is a few bytes, the decoding stays on the daemon). Retained native compact boards disable their own query/stream observers and card-output reads while covered; direct links still start a fresh full board in the background. TaskForm keeps its Title/Description mounted and defers optional controls/queries until `useSettled`, preserving Create guards, native input ownership, fresh authorization and 450ms modal handoff. [Complete contract and checks](MOBILE-QUERY-MODAL-SPEC.md).
 
+The daemon shares one agent listing (`AttentionAgents`) between the badge and the dispatcher chat: a settled listing is reused for 2 s, an in-flight one for at most 15 s. A listing still running after 15 s is not reused: the next read starts a fresh one, and a late result of the old one is dropped. The sidebar's count call times out after about 10 s so the next 3 s poll can run (DISPATCHER-SPEC §9.4).
+
 ## Android task/session switch frames (2026-10-23)
 
 Android compact task detail uses native ScrollView offscreen clipping to reduce display-list recording during detail remounts. React child state and fresh ownership rules are unchanged. Opt-in switch preparation/commit spans and early gfxinfo capture distinguish native recording from data waits; see [finite switch-frame specification](MOBILE-SWITCH-FRAMES-SPEC.md). Clipping must be checked by scrolling lower sections back into view and by reversal.
