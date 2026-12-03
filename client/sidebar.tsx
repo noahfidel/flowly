@@ -4,7 +4,7 @@ import { useRpc, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { readAttentionCount } from "../shared/rpc";
-import { attentionBadgeText, attentionScreenParams } from "./attention";
+import { attentionBadgeText, attentionScreenParams, freshCount } from "./attention";
 import { CountPill, Theme, noFocusRing } from "./ui";
 import { tn } from "../shared/i18n";
 
@@ -13,12 +13,22 @@ import { tn } from "../shared/i18n";
  */
 const SIDEBAR_POLL_MS = 3_000;
 
+/** A count call that has not answered by then is abandoned, so the next poll can run (DISPATCHER-SPEC §9.4). */
+const COUNT_TIMEOUT_MS = 10_000;
+
 /** Same sources and rule as the board Attention button; null while unavailable or failed. */
 function useAttentionCount() {
   const count = useRpc(readAttentionCount);
-  const badge = useQuery({ queryKey: ["flowly", "attention-count"], queryFn: () => count({}),
+  const badge = useQuery({ queryKey: ["flowly", "attention-count"], queryFn: () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Attention count timed out")), COUNT_TIMEOUT_MS);
+      });
+      return Promise.race([count({}), timeout]).finally(() => clearTimeout(timer));
+    },
     refetchInterval: SIDEBAR_POLL_MS, retry: 1 });
-  return badge.isError ? null : badge.data?.count ?? null;
+  // The last successful count is shown only while it is recent; a stale number is hidden, not kept.
+  return badge.isError ? null : freshCount(badge.data?.count, badge.dataUpdatedAt, Date.now());
 }
 
 export function SidebarEntry(props: PluginSidebarItemProps) {

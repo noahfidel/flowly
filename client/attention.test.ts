@@ -6,6 +6,7 @@ import {
   attentionOpenToken,
   attentionScreenParams,
   dispatcherWaits,
+  freshCount,
 } from "./attention";
 
 const now = "2026-10-14T10:00:00.000Z";
@@ -156,4 +157,20 @@ test("a dispatcher's pending requests count once each under its group; archived,
   expect(dispatcherWaits(agents, groups)).toEqual(new Map([["g1", 2], ["g2", 1]]));
   expect(dispatcherWaits(agents.slice(5), groups)).toEqual(new Map());
   expect(dispatcherWaits(agents, [])).toEqual(new Map());
+});
+
+test("freshCount hides a count that was never loaded or is older than the limit", () => {
+  expect(freshCount(3, 1_000, 5_000)).toBe(3);
+  expect(freshCount(3, 1_000, 16_000)).toBe(3);
+  expect(freshCount(3, 1_000, 16_001)).toBeNull();
+  expect(freshCount(3, 0, 5_000)).toBeNull();
+  expect(freshCount(null, 1_000, 2_000)).toBeNull();
+  expect(freshCount(undefined, 1_000, 2_000)).toBeNull();
+  expect(freshCount(0, 1_000, 2_000)).toBe(0);
+  expect(freshCount(3, 1_000, 5_000, 2_000)).toBeNull();
+});
+
+test("a closed dispatcher's leftover pending requests count nothing", () => {
+  const agents = [{ id: "d", archivedAt: null, status: "closed", labels: { "flowly-dispatcher-group": "g1" }, pendingPermissions: [{ id: "r1", kind: "tool" }] }];
+  expect(dispatcherWaits(agents, [{ id: "g1" }])).toEqual(new Map());
 });
