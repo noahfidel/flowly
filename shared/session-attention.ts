@@ -116,6 +116,14 @@ export function sessionAttentionFromTurn(
     !archived &&
     (agent.status === "error" ||
       (agent.requiresAttention === true && agent.attentionReason === "error"));
+  // A failed turn waits on the user only until it is seen (Ruling, Noah 2026-12-03): while Paseo's attention for it is on
+  // and Flowly holds no read receipt for it. A host that omits the flag keeps the old rule (status error waits).
+  const errorWaits =
+    error &&
+    (agent.requiresAttention === undefined ||
+      (agent.requiresAttention === true &&
+        agent.attentionReason === "error" &&
+        (!token || record?.token !== token)));
   const promptAt = agent.lastUserMessageAt
     ? Date.parse(agent.lastUserMessageAt)
     : Number.NEGATIVE_INFINITY;
@@ -141,7 +149,10 @@ export function sessionAttentionFromTurn(
     permission,
     /** The pending request is an agent question (AskUserQuestion), not a tool approval. */
     question: permission && asksQuestion(agent),
+    /** The session's failed state, for display; it stays until a retry. */
     error,
+    /** The failed turn still waits on the user (need-you signal); false once seen. */
+    errorWaits,
     finished,
     running: !archived && agent.status === "running",
     starting: !archived && agent.status === "initializing",

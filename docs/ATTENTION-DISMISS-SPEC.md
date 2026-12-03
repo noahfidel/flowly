@@ -33,7 +33,7 @@ Attention signals fall into two lists:
 | Question report (`kind=question`) | `q:<eventId>` | needs | the agent asks again (new event) |
 | Blocker report (`kind=blocker`) | `b:<eventId>` | needs | a new blocker; it stays open until the session's next turn |
 | Permission request / AskUserQuestion | `p:<agentId>:<requestId>`, one per pending request; without an id `p:<agentId>:<attentionTimestamp>` | needs | a new request |
-| Error | `e:<agentId>:<attentionTimestamp or "status">` | needs | a new error timestamp |
+| Error (only while unseen: Paseo attention on, no read receipt; Ruling, Noah 2026-12-03) | `e:<agentId>:<attentionTimestamp or "status">` | needs | a new error timestamp |
 | Automatic review waiting for a person (failed or unavailable, `reviewSignal` in `shared/auto-review.ts`) | `review:<state>:<startedAt>` | needs | a new review run |
 | Unread result | `u:<nativeAttentionToken>`; manual unread `u:<agentId>:manual`; without a token `u:<agentId>:<lastUserMessageAt>` | updated | another turn ends |
 

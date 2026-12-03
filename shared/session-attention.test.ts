@@ -30,3 +30,15 @@ test("a subagent's unseen finished turn is not unread; its approvals and errors 
   const marked = [{ taskId: "t", workspaceId: "w", agentId: "child", token: "manual-unread" }];
   expect(sessionAttention(base, "t", marked as never).unread).toBe(true);
 });
+
+test("a failed turn waits on you only until it is seen; the error state itself stays", () => {
+  const failed: AttentionAgent = { ...agent, status: "error", requiresAttention: false, attentionReason: null };
+  expect(sessionAttention(failed, "t")).toMatchObject({ error: true, errorWaits: false });
+  const flagged: AttentionAgent = { ...failed, requiresAttention: true, attentionReason: "error", attentionTimestamp: "2026-10-15T01:00:00.000Z" };
+  expect(sessionAttention(flagged, "t")).toMatchObject({ error: true, errorWaits: true });
+  const token = JSON.stringify(["a", "error", "2026-10-15T01:00:00.000Z"]);
+  expect(sessionAttention(flagged, "t", [record(token)])).toMatchObject({ error: true, errorWaits: false });
+  const { requiresAttention: _omitted, ...oldHost } = failed;
+  expect(sessionAttention(oldHost as AttentionAgent, "t")).toMatchObject({ error: true, errorWaits: true });
+  expect(sessionAttention({ ...failed, archivedAt: "2026-10-15T00:00:00Z" }, "t")).toMatchObject({ error: false, errorWaits: false });
+});

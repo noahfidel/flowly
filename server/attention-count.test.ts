@@ -193,3 +193,23 @@ test("the count's composition is logged when it changes, not when it repeats, an
   expect(lines).toHaveLength(2);
   expect(lines[1]).toMatch(/^Flowly attention count 0: /);
 });
+
+test("a failed turn counts only until it is seen, and a retry clears it", async () => {
+  const count = async (extra: object) => {
+    const f = fixture(board(), [agent("a", { status: "error", ...extra })]);
+    return (await readAttentionCount(f.store, f.reads, f.paseo)).count;
+  };
+  const items = (extra: object) => attentionFromSources({ board: board(), agents: [agent("a", { status: "error", ...extra })], receipts: [], readUnavailable: false })!;
+  expect(await count({ requiresAttention: false, attentionReason: null })).toBe(0);
+  expect(items({ requiresAttention: false, attentionReason: null })).toEqual([]);
+  expect(await count({ requiresAttention: true, attentionReason: "error", attentionTimestamp: at })).toBe(1);
+  expect(await count({ status: "running", requiresAttention: false, attentionReason: null })).toBe(0);
+  expect(await count({ archivedAt: at, requiresAttention: true, attentionReason: "error", attentionTimestamp: at })).toBe(0);
+});
+
+test("a seen failed turn leaves no error or unread signal", () => {
+  const token = JSON.stringify(["a", "error", at]);
+  const seen = agent("a", { status: "error", requiresAttention: true, attentionReason: "error", attentionTimestamp: at });
+  const receipt = { taskId: "a", workspaceId: "a", agentId: "a", token, readAt: at };
+  expect(attentionFromSources({ board: board(), agents: [seen], receipts: [receipt], readUnavailable: false })).toEqual([]);
+});

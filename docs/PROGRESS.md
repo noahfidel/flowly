@@ -7,6 +7,7 @@
 - Added: the plugin log gets `Flowly attention count N: <json>` when the count's composition changes (`CountLog`), so the next occurrence names its source.
 - Checked: `dispatcherWaits` counted a closed dispatcher whose snapshot still listed pending requests; it now skips `status: "closed"`. Paseo normally reports none for an unloaded session, so this is a guard, not a confirmed cause.
 - Not run: a live check against a running daemon.
+- Live cause found later the same day: a session whose turn failed (Paseo `status: "error"`, e.g. ENOTFOUND) kept counting after the user read it (`requiresAttention: false`), until Paseo unloaded the process. Ruling A (Noah): a failed turn counts in need-you only while Paseo's attention for it is on and Flowly holds no read receipt for it; a host omitting `requiresAttention` keeps the old rule. Fix: `sessionAttention` gains `errorWaits`, which `asksFrom` uses for the `e:` signal and the card's `errors`; `error` (display) is unchanged. Tests: `shared/session-attention.test.ts`, `server/attention-count.test.ts`.
 - Specs: DISPATCHER-SPEC §9.4; PERFORMANCE-SPEC (mobile covered-board queries). Tests: `server/attention-count.test.ts`, `client/attention.test.ts`.
 
 ## Dispatcher creates Linear issues, user-confirmed (branch `kanban/let-the-dispatcher-create-linear-issues-3c48a1`) — 2026-12-03
